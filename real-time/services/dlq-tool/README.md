@@ -52,7 +52,7 @@ without committing and Docker restarts it, so the record is handled again rather
 **Dropped** means the record is not sent anywhere: its offset is committed, and Kafka deletes it from
 `transactions-dlq` when the topic's retention expires (broker default, 7 days). A copy is written to
 `fraud_detection.dlq_records` with `dlq_topic = 'transactions-dlq-parked'` and `[parked: <reason>]`
-prefixed to `errorMessage`, so the dashboard's "Parked" panel counts dropped records. ClickHouse rows
+prefixed to `errorMessage`, so the DLQ dashboard's "Dropped by dlq-tool" panel counts them. ClickHouse rows
 are never deleted by this tool.
 
 Fixes (`src/fixes.py`) — add a new named function to `FIXES` for a new kind of bad data:

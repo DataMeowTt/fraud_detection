@@ -12,6 +12,7 @@ from src.config.settings import (
 from src.generator.engine import generate
 from src.producer import create_producer, prepare, send, send_rule
 from src.utils.clickhouse import get_client, insert_ground_truth_batch, read_accounts, read_blacklist
+from src.utils.fresh_run import start_fresh_run
 
 flush_ground_truth = 100_000
 wait_time = 1.0
@@ -107,6 +108,9 @@ def main():
     accounts = read_accounts(ch_client)
     blacklist = read_blacklist(ch_client)
     print(f"[ClickHouse] Loaded {len(accounts):,} accounts, {len(blacklist):,} blacklisted")
+
+    # the simulated clock restarts at START_DATE, so the previous run's data and Flink state must go
+    start_fresh_run(ch_client)
 
     producer = create_producer(KAFKA_BOOTSTRAP_SERVERS)
 

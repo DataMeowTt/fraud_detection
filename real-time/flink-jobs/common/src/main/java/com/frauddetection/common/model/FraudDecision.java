@@ -14,6 +14,7 @@ public class FraudDecision implements Serializable {
     public String cepPattern;  // set by CEP Engine,    null if no pattern hit  (TODO)
     public Float  mlScore;     // set by ML Engine,     null if not scored      (TODO)
 
+    public String eventTime;   // tx.simulationTimestamp: when the transaction happened (simulated clock)
     public String producedAt;
     public String decidedAt;
 
@@ -24,6 +25,7 @@ public class FraudDecision implements Serializable {
         this.sourceAccountId = tx.sourceAccountId;
         this.targetAccountId = tx.targetAccountId;
         this.amount          = tx.amount;
+        this.eventTime       = tx.simulationTimestamp;
         this.producedAt      = tx.producedAt;
         this.status          = status;
         this.ruleName        = ruleName;

@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS fraud_detection.transactions
     cep_pattern       Nullable(String),
     ml_score          Nullable(Float32),
 
+    event_time        DateTime64(3, 'UTC'),
     produced_at       DateTime64(6, 'UTC'),
     decided_at        DateTime64(6, 'UTC'),
 

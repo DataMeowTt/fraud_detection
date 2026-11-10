@@ -12,3 +12,19 @@ scrape_configs:
     static_configs:
       - targets:
           - taskmanager:9249
+
+  - job_name: kafka
+    static_configs:
+      - targets:
+          - kafka-exporter:9308
+
+  - job_name: clickhouse
+    static_configs:
+      - targets:
+          - clickhouse:9363
+
+  - job_name: cadvisor
+    scrape_interval: 15s
+    static_configs:
+      - targets:
+          - cadvisor:8080
