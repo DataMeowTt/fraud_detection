@@ -106,6 +106,7 @@ services:
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka-1:19092,kafka-2:19092,kafka-3:19092
       CLICKHOUSE_HOST: clickhouse
+      FLINK_URL: http://jobmanager:8081
     depends_on:
       kafka-1:
         condition: service_healthy
@@ -248,6 +249,31 @@ services:
       - jobmanager
       - taskmanager
 
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.8.0
+    container_name: kafka-exporter
+    command:
+      - --kafka.server=kafka-1:19092
+      - --kafka.server=kafka-2:19092
+      - --kafka.server=kafka-3:19092
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    container_name: cadvisor
+    privileged: true
+    devices:
+      - /dev/kmsg
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    restart: unless-stopped
+
   clickhouse:
     image: clickhouse/clickhouse-server:24.1
     container_name: clickhouse-server
@@ -257,6 +283,7 @@ services:
     volumes:
       - clickhouse_data:/var/lib/clickhouse
       - ./clickhouse/config/users.xml:/etc/clickhouse-server/users.d/docker.xml
+      - ./clickhouse/config/prometheus.xml:/etc/clickhouse-server/config.d/prometheus.xml
       - ./clickhouse/initdb:/docker-entrypoint-initdb.d
     ulimits:
       nofile:
@@ -277,6 +304,7 @@ services:
       - grafana-storage:/var/lib/grafana
       - ./grafana/provisioning/datasources.yaml:/etc/grafana/provisioning/datasources/datasources.yaml
       - ./grafana/provisioning/dashboards.yaml:/etc/grafana/provisioning/dashboards/dashboards.yaml
+      - ./grafana/provisioning/alerting:/etc/grafana/provisioning/alerting
       - ./grafana/dashboards:/var/lib/grafana/dashboards
     depends_on:
       - clickhouse

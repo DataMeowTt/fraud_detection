@@ -1,5 +1,5 @@
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 
 import clickhouse_connect
 
@@ -55,8 +55,9 @@ def read_blacklist(client) -> list[str]:
 def flatten_ground_truth(tx: dict) -> list:
     return [
         tx["tx_id"],
-        datetime.strptime(tx["simulation_timestamp"], TIMESTAMP_FORMAT),
-        datetime.strptime(tx["produced_at"], TIMESTAMP_FORMAT),
+        # timestamps are UTC; a naive datetime would be read as the host's local time by clickhouse-connect
+        datetime.strptime(tx["simulation_timestamp"], TIMESTAMP_FORMAT).replace(tzinfo=timezone.utc),
+        datetime.strptime(tx["produced_at"], TIMESTAMP_FORMAT).replace(tzinfo=timezone.utc),
         tx["source_account_id"],
         tx["target_account_id"],
         tx["amount"],

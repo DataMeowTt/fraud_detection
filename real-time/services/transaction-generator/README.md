@@ -93,7 +93,20 @@ python -m src.main              # TPS from config/settings.py (TPS = 5000)
 python -m src.main --tps 500    # override the starting TPS
 ```
 
-On startup it publishes the rules to `rules-updates` — `AMOUNT_THRESHOLD` (amount > 1B VND →
+**Every run starts from an empty pipeline** (`src/utils/fresh_run.py`). The simulated clock restarts at
+`START_DATE` each run, so the previous run's data and Flink state would overlap the new one on the
+event-time axis (and its watermark would make new events late). Before sending anything the generator:
+
+1. cancels the running `DecisionAggregatorJob`,
+2. deletes and recreates `transactions`, `rules-updates`, `transactions-dlq`, `rules-updates-dlq`,
+3. truncates `transactions`, `ground_true_transactions` and `dlq_records` in ClickHouse
+   (`accounts` and `account_blacklist` are kept),
+4. resubmits the job from the newest `decision-aggregator` jar uploaded to Flink (`make up` uploads it),
+   with empty state, and waits until it is RUNNING.
+
+This needs `FLINK_URL` (default `http://localhost:8081`; `http://jobmanager:8081` in Docker).
+
+It then publishes the rules to `rules-updates` — `AMOUNT_THRESHOLD` (amount > 1B VND →
 BLOCK) plus one `target_account_id EQ <id>` → BLOCK rule per `account_blacklist` entry — then
 waits 2s so they reach Flink's broadcast state before the first transaction.
 

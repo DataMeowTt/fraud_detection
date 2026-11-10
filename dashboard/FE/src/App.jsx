@@ -1,43 +1,58 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Header from './components/Header';
-import Sidebar from './components/Sidebar';
-import StreamControls from './components/StreamControls';
-import KpiMetrics from './components/KpiMetrics';
-import RiskDistributionCard from './components/RiskDistributionCard';
-import TransactionStreamTable from './components/TransactionStreamTable';
-import XaiSideDrawer from './components/XaiSideDrawer';
+import Sidebar, { TABS } from './components/Sidebar';
+import OverviewView from './components/OverviewView';
+import IntelligenceView from './components/IntelligenceView';
+import RulesView from './components/RulesView';
+import AlertQueueView from './components/AlertQueueView';
+import AccountRiskView from './components/AccountRiskView';
+import InvestigationDrawer from './components/InvestigationDrawer';
 import AuditLogModal from './components/AuditLogModal';
 import ModelHealthView from './components/ModelHealthView';
+import { useApi } from './services/api';
 import { generateTransaction, getInitialModelTelemetry } from './services/fraudEngine';
 
+const SUBTITLES = {
+  overview: 'Volume, money protected and detection quality — Rule + CEP layers on the live pipeline.',
+  intel: 'Which fraud scenarios are hitting us, where, through which channel, and what slips through.',
+  rules: 'Precision and customer friction of every rule and CEP pattern.',
+  queue: 'Alerted and blocked transactions awaiting analyst review.',
+  accounts: 'Senders generating the most alerts and money flowing to mule / blacklisted accounts.',
+  health: 'ML layer is disabled — simulated telemetry for layout only.',
+};
+
+const REVIEWS_KEY = 'fraud-dashboard-reviews';
+
+function loadReviews() {
+  try {
+    return JSON.parse(localStorage.getItem(REVIEWS_KEY)) || {};
+  } catch {
+    return {};
+  }
+}
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState('stream');
-  const [isStreaming, setIsStreaming] = useState(true);
-  const [tps, setTps] = useState(5);
-  const [fraudRatePct, setFraudRatePct] = useState(5);
+  const [activeTab, setActiveTab] = useState('overview');
+  const [windowMinutes, setWindowMinutes] = useState(0);
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [updatedAt, setUpdatedAt] = useState(null);
   const [audioAlerts, setAudioAlerts] = useState(true);
+  const [selectedAlert, setSelectedAlert] = useState(null);
+  const [reviews, setReviews] = useState(loadReviews);
+  const refreshMs = autoRefresh ? 10000 : 0;
 
   // Security Audit Logs
   const [auditLogs, setAuditLogs] = useState([
     {
-      timestamp: new Date(Date.now() - 120000).toISOString(),
-      eventType: 'SYSTEM_BOOT',
+      timestamp: new Date().toISOString(),
+      eventType: 'SESSION_START',
       caseId: 'SYSTEM',
-      details: 'Sentinel-XAI Engine Initialized. Figma-inspired Design System Active.'
+      details: 'Analyst session started. Data source: ClickHouse fraud_detection (Rule + CEP decisions).'
     }
   ]);
   const [showAuditModal, setShowAuditModal] = useState(false);
 
-  // Real-Time Queue Transactions State (Strictly 10 latest items FIFO)
-  const [transactions, setTransactions] = useState(() => {
-    const initial = [];
-    for (let i = 0; i < 10; i++) {
-      initial.unshift(generateTransaction(i === 0, 0.08));
-    }
-    return initial;
-  });
-
-  const [selectedTx, setSelectedTx] = useState(null);
+  // Model Health stays a simulation until the ML layer is re-enabled
   const [modelTelemetry, setModelTelemetry] = useState(getInitialModelTelemetry);
 
   // Soft, pleasant dual-tone sine chime sound generator
@@ -77,101 +92,58 @@ export default function App() {
     } catch (e) {}
   }, [audioAlerts]);
 
+  const { data: simClock } = useApi('/clock', {}, refreshMs);
+
+  // Open ALERTs drive the sidebar badge and the chime for newly arrived alerts
+  const { data: alertFeed } = useApi('/alerts', { minutes: windowMinutes, decision: 'ALERT', limit: 1000 }, refreshMs);
+  const seenAlerts = useRef(null);
+  useEffect(() => {
+    if (!alertFeed) return;
+    const ids = alertFeed.alerts.map((a) => a.tx_id);
+    if (seenAlerts.current && ids.some((id) => !seenAlerts.current.has(id))) playAlertSound();
+    seenAlerts.current = new Set(ids);
+  }, [alertFeed, playAlertSound]);
+  const openAlerts = alertFeed ? alertFeed.alerts.filter((a) => !reviews[a.tx_id]).length : 0;
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(REVIEWS_KEY, JSON.stringify(reviews));
+    } catch {}
+  }, [reviews]);
+
+  useEffect(() => {
+    if (activeTab !== 'health') return undefined;
+    const interval = setInterval(() => {
+      const tx = generateTransaction(false, 0.05);
+      setModelTelemetry((prev) => {
+        const cm = { ...prev.confusionMatrix };
+        if (tx.status === 'Blocked') cm.truePositive += 1;
+        else if (tx.status === 'Challenge') cm.falsePositive += 1;
+        else cm.trueNegative += 1;
+        const time = new Date().toLocaleTimeString('en-US', { hour12: false, minute: '2-digit', second: '2-digit' });
+        return {
+          ...prev,
+          totalEvaluated: prev.totalEvaluated + 1,
+          confusionMatrix: cm,
+          systemStatsHistory: [...prev.systemStatsHistory.slice(1), { time, latencyMs: tx.processingLatencyMs, tps: 5, fraudRatePct: 5 }],
+        };
+      });
+    }, 200);
+    return () => clearInterval(interval);
+  }, [activeTab]);
+
   const handleLogAudit = useCallback((auditEvent) => {
     setAuditLogs((prev) => [auditEvent, ...prev]);
   }, []);
 
-  const handleAnalystDecision = useCallback((caseId, actionType) => {
-    setTransactions((prev) =>
-      prev.map((t) => {
-        if (t.caseId !== caseId) return t;
-        if (actionType === 'APPROVE') {
-          return { ...t, status: 'Approved', riskTier: 'LOW', policyReason: 'Approved by Senior Analyst manual review.', badgeClass: 'bg-figma-blockMint text-figma-success border-figma-blockMint' };
-        } else if (actionType === 'CONFIRM_FRAUD_FREEZE') {
-          return { ...t, status: 'Blocked', riskTier: 'CRITICAL', policyReason: 'Confirmed Fraud by Senior Analyst; Account Frozen.', badgeClass: 'bg-figma-blockNavy text-figma-inverseInk border-figma-blockNavy' };
-        } else if (actionType === 'ESCALATE_L2') {
-          return { ...t, status: 'Challenge', riskTier: 'HIGH', policyReason: 'Escalated to Level 2 Operations Queue.', badgeClass: 'bg-figma-blockCoral text-figma-ink border-figma-blockCoral' };
-        }
-        return t;
-      })
-    );
+  const handleReview = useCallback((txId, action) => {
+    setReviews((prev) => ({ ...prev, [txId]: { action, at: new Date().toISOString() } }));
   }, []);
 
-  const addTransaction = useCallback((newTx) => {
-    setTransactions((prev) => [newTx, ...prev].slice(0, 10));
+  const handleUpdated = useCallback(() => setUpdatedAt(new Date()), []);
 
-    setModelTelemetry((prev) => {
-      const cm = { ...prev.confusionMatrix };
-      if (newTx.status === 'Blocked') {
-        cm.truePositive += 1;
-        playAlertSound();
-      } else if (newTx.status === 'Challenge') {
-        cm.falsePositive += 1;
-      } else {
-        cm.trueNegative += 1;
-      }
-
-      const nowStr = new Date().toLocaleTimeString('en-US', { hour12: false, minute: '2-digit', second: '2-digit' });
-      const history = [...prev.systemStatsHistory.slice(1), {
-        time: nowStr,
-        latencyMs: newTx.processingLatencyMs,
-        tps: tps,
-        fraudRatePct: fraudRatePct
-      }];
-
-      return {
-        ...prev,
-        totalEvaluated: prev.totalEvaluated + 1,
-        confusionMatrix: cm,
-        systemStatsHistory: history
-      };
-    });
-  }, [playAlertSound, tps, fraudRatePct]);
-
-  useEffect(() => {
-    if (!isStreaming) return;
-    const intervalMs = Math.max(20, Math.floor(1000 / tps));
-    const interval = setInterval(() => {
-      const targetFraudRate = fraudRatePct / 100;
-      const tx = generateTransaction(false, targetFraudRate);
-      addTransaction(tx);
-    }, intervalMs);
-
-    return () => clearInterval(interval);
-  }, [isStreaming, tps, fraudRatePct, addTransaction]);
-
-  const handleInjectFraud = () => {
-    const forcedFraudTx = generateTransaction(true, 1.0);
-    addTransaction(forcedFraudTx);
-    setSelectedTx(forcedFraudTx);
-  };
-
-  const handleInjectNormal = () => {
-    const normalTx = generateTransaction(false, 0.0);
-    addTransaction(normalTx);
-  };
-
-  const handleClearStream = () => setTransactions([]);
-
-  const handleExportCsv = () => {
-    if (transactions.length === 0) return;
-    const headers = ['CaseID', 'TxID', 'Timestamp', 'MaskedAccountID', 'Channel', 'Amount', 'Merchant', 'RiskTier', 'Score', 'Status', 'LatencyMs'];
-    const rows = transactions.map(t => [
-      t.caseId, t.txId, t.timestamp, t.maskedAccountId, `"${t.channel}"`, t.amount, `"${t.merchant}"`, t.riskTier, t.fraudScore, t.status, t.processingLatencyMs
-    ]);
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `GoogleCloud_Sentinel_Export_${Date.now()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  };
-
-  const totalProcessed = modelTelemetry.totalEvaluated;
-  const flaggedCount = transactions.filter(t => t.status === 'Blocked').length;
-  const challengeCount = transactions.filter(t => t.status === 'Challenge').length;
+  const viewProps = { windowMinutes, refreshMs, onUpdated: handleUpdated };
+  const tab = TABS.find((t) => t.id === activeTab);
 
   return (
     <div className="min-h-screen bg-figma-canvas text-figma-ink flex font-sans selection:bg-figma-blockLilac selection:text-figma-ink">
@@ -180,6 +152,7 @@ export default function App() {
       <Sidebar
         activeTab={activeTab}
         setActiveTab={setActiveTab}
+        openAlerts={openAlerts}
         audioAlerts={audioAlerts}
         setAudioAlerts={setAudioAlerts}
         onOpenAuditLog={() => setShowAuditModal(true)}
@@ -187,64 +160,25 @@ export default function App() {
 
       <div className="flex-1 min-w-0 flex flex-col">
 
-        {/* Header */}
-        <Header />
+        <Header
+          title={tab.label}
+          subtitle={SUBTITLES[activeTab]}
+          windowMinutes={windowMinutes}
+          setWindowMinutes={setWindowMinutes}
+          autoRefresh={autoRefresh}
+          setAutoRefresh={setAutoRefresh}
+          updatedAt={updatedAt}
+          simClock={simClock}
+          showControls={activeTab !== 'health'}
+        />
 
-        {/* Main Viewport Container */}
         <main className="flex-1 max-w-[1600px] w-full mx-auto p-4 space-y-4">
-
-          {/* Stream Controls Bar */}
-          <StreamControls
-            isStreaming={isStreaming}
-            setIsStreaming={setIsStreaming}
-            tps={tps}
-            setTps={setTps}
-            fraudRatePct={fraudRatePct}
-            setFraudRatePct={setFraudRatePct}
-            onInjectFraud={handleInjectFraud}
-            onInjectNormal={handleInjectNormal}
-            onClearStream={handleClearStream}
-            onExportCsv={handleExportCsv}
-          />
-
-          {/* Tab 1: High Density Queue Feed */}
-          {activeTab === 'stream' && (
-            <div className="space-y-4">
-              {/* Top Metric Row */}
-              <KpiMetrics
-                telemetry={modelTelemetry}
-                totalProcessed={totalProcessed}
-                flaggedCount={flaggedCount}
-                challengeCount={challengeCount}
-                tps={tps}
-              />
-
-              {/* Second Tier (30% Left Risk Distribution | 70% Right Live Feed) */}
-              <div className="grid grid-cols-1 lg:grid-cols-10 gap-4">
-
-                {/* Left Column (30% width) */}
-                <div className="lg:col-span-3">
-                  <RiskDistributionCard transactions={transactions} />
-                </div>
-
-                {/* Right Column (70% width) */}
-                <div className="lg:col-span-7">
-                  <TransactionStreamTable
-                    transactions={transactions}
-                    onSelectTransaction={(tx) => setSelectedTx(tx)}
-                    isStreaming={isStreaming}
-                  />
-                </div>
-
-              </div>
-            </div>
-          )}
-
-          {/* Tab 2: Model Performance Metrics */}
-          {activeTab === 'health' && (
-            <ModelHealthView modelTelemetry={modelTelemetry} />
-          )}
-
+          {activeTab === 'overview' && <OverviewView {...viewProps} />}
+          {activeTab === 'intel' && <IntelligenceView {...viewProps} />}
+          {activeTab === 'rules' && <RulesView {...viewProps} />}
+          {activeTab === 'queue' && <AlertQueueView {...viewProps} reviews={reviews} onSelect={setSelectedAlert} />}
+          {activeTab === 'accounts' && <AccountRiskView {...viewProps} />}
+          {activeTab === 'health' && <ModelHealthView modelTelemetry={modelTelemetry} />}
         </main>
 
         {/* Footer */}
@@ -254,13 +188,13 @@ export default function App() {
 
       </div>
 
-      {/* Slide-Over XAI Resource Details Panel */}
-      {selectedTx && (
-        <XaiSideDrawer
-          transaction={selectedTx}
-          onClose={() => setSelectedTx(null)}
+      {selectedAlert && (
+        <InvestigationDrawer
+          alert={selectedAlert}
+          review={reviews[selectedAlert.tx_id]}
+          onClose={() => setSelectedAlert(null)}
+          onReview={handleReview}
           onLogAudit={handleLogAudit}
-          onAnalystDecision={handleAnalystDecision}
         />
       )}
 

@@ -3,6 +3,7 @@ apiVersion: 1
 providers:
   - name: fraud-detection
     type: file
+    folder: Fraud Detection
     disableDeletion: false
     updateIntervalSeconds: 10
     allowUiUpdates: true

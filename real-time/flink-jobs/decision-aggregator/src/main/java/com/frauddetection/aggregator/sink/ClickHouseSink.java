@@ -30,8 +30,8 @@ public class ClickHouseSink implements Sink<FraudDecision> {
 
         private static final String SQL = """
                 INSERT INTO fraud_detection.transactions
-                (tx_id, source_account_id, target_account_id, amount, rule_hit, cep_pattern, ml_score, produced_at, decided_at, decision)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (tx_id, source_account_id, target_account_id, amount, rule_hit, cep_pattern, ml_score, event_time, produced_at, decided_at, decision)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """;
 
         private static final int  BATCH_SIZE  = 500;
@@ -109,9 +109,10 @@ public class ClickHouseSink implements Sink<FraudDecision> {
                 stmt.setString(6, d.cepPattern);
                 if (d.mlScore != null) stmt.setFloat(7, d.mlScore);
                 else                   stmt.setNull(7, java.sql.Types.FLOAT);
-                stmt.setObject(8, java.sql.Timestamp.from(java.time.Instant.parse(d.producedAt)));
-                stmt.setObject(9, java.sql.Timestamp.from(java.time.Instant.parse(d.decidedAt)));
-                stmt.setString(10, d.status.name());
+                stmt.setObject(8, java.sql.Timestamp.from(java.time.Instant.parse(d.eventTime)));
+                stmt.setObject(9, java.sql.Timestamp.from(java.time.Instant.parse(d.producedAt)));
+                stmt.setObject(10, java.sql.Timestamp.from(java.time.Instant.parse(d.decidedAt)));
+                stmt.setString(11, d.status.name());
                 stmt.addBatch();
             }
             stmt.executeBatch();
