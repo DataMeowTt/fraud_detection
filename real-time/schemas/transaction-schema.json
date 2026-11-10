@@ -1,0 +1,87 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Transaction",
+  "type": "object",
+  "required": [
+    "tx_id",
+    "simulation_timestamp",
+    "produced_at",
+    "source_account_id",
+    "target_account_id",
+    "amount",
+    "channel",
+    "payment_method",
+    "location",
+    "device",
+    "behavioral_raw"
+  ],
+  "properties": {
+    "tx_id": {
+      "type": "string",
+      "pattern": "^tx_[0-9a-f]{32}$"
+    },
+    "simulation_timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Simulated event time (UTC ISO-8601, millisecond precision, Z suffix)"
+    },
+    "produced_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Wall-clock time right before the message was produced to Kafka (UTC ISO-8601, microsecond precision, Z suffix)"
+    },
+    "source_account_id": {
+      "type": "string",
+      "pattern": "^(BL_)?ACC_[0-9]{5}$"
+    },
+    "target_account_id": {
+      "type": "string",
+      "pattern": "^(BL_)?ACC_[0-9]{5}$"
+    },
+    "amount": {
+      "type": "number",
+      "description": "Transaction amount in VND"
+    },
+    "channel": {
+      "type": "string",
+      "enum": ["MOBILE_BANKING", "ATM", "POS", "ONLINE_BANKING", "QR_CODE"]
+    },
+    "payment_method": {
+      "type": "string",
+      "enum": ["NAPAS_247", "INTERNAL_TRANSFER", "VISA", "MASTERCARD", "VIETQR"]
+    },
+    "location": {
+      "type": "object",
+      "required": ["lat", "lon", "ip_address"],
+      "properties": {
+        "lat": { "type": "number", "minimum": -90, "maximum": 90 },
+        "lon": { "type": "number", "minimum": -180, "maximum": 180 },
+        "ip_address": {
+          "type": "string",
+          "pattern": "^(\\d{1,3}\\.){3}\\d{1,3}$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "device": {
+      "type": "object",
+      "required": ["device_id", "os_version", "is_rooted_jailbroken"],
+      "properties": {
+        "device_id": { "type": "string" },
+        "os_version": { "type": "string" },
+        "is_rooted_jailbroken": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "behavioral_raw": {
+      "type": "object",
+      "required": ["pin_retry_count", "session_duration_sec"],
+      "properties": {
+        "pin_retry_count": { "type": "integer", "minimum": 0 },
+        "session_duration_sec": { "type": "number", "minimum": 0 }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

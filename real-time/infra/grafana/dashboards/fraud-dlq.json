@@ -1,0 +1,171 @@
+{
+  "title": "Fraud Detection — DLQ",
+  "uid": "fraud-dlq",
+  "schemaVersion": 38,
+  "version": 1,
+  "refresh": "10s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timezone": "utc",
+  "tags": ["fraud", "clickhouse", "dlq"],
+  "panels": [
+    {
+      "id": 1,
+      "title": "Transactions in DLQ",
+      "description": "Transactions that failed on their original send (attempt = 0). Failures of dlq-tool replays are not counted again.",
+      "type": "stat",
+      "gridPos": {"h": 4, "w": 6, "x": 0, "y": 0},
+      "datasource": {"type": "grafana-clickhouse-datasource", "uid": "DS_CLICKHOUSE"},
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "sql",
+          "format": 1,
+          "rawSql": "SELECT count() AS DLQ FROM fraud_detection.dlq_records WHERE dlq_topic = 'transactions-dlq' AND attempt = 0 AND $__timeFilter(failed_at)"
+        }
+      ],
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background", "textMode": "auto"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "DLQ Ratio (% of transactions)",
+      "type": "stat",
+      "gridPos": {"h": 4, "w": 6, "x": 6, "y": 0},
+      "datasource": {"type": "grafana-clickhouse-datasource", "uid": "DS_CLICKHOUSE"},
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "sql",
+          "format": 1,
+          "rawSql": "SELECT round(100 * dlq / nullIf(dlq + decided, 0), 3) AS DLQRatio FROM (SELECT (SELECT count() FROM fraud_detection.dlq_records WHERE dlq_topic = 'transactions-dlq' AND attempt = 0 AND $__timeFilter(failed_at)) AS dlq, (SELECT count() FROM fraud_detection.transactions WHERE $__timeFilter(produced_at)) AS decided)"
+        }
+      ],
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background", "textMode": "auto"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 3,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "yellow", "value": 0.01}, {"color": "red", "value": 0.1}]}
+        }
+      }
+    },
+    {
+      "id": 3,
+      "title": "Rule Updates in DLQ",
+      "type": "stat",
+      "gridPos": {"h": 4, "w": 6, "x": 12, "y": 0},
+      "datasource": {"type": "grafana-clickhouse-datasource", "uid": "DS_CLICKHOUSE"},
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "sql",
+          "format": 1,
+          "rawSql": "SELECT count() AS RulesDLQ FROM fraud_detection.dlq_records WHERE dlq_topic = 'rules-updates-dlq' AND $__timeFilter(failed_at)"
+        }
+      ],
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background", "textMode": "auto"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}
+        }
+      }
+    },
+    {
+      "id": 4,
+      "title": "Dropped by dlq-tool",
+      "description": "Records dlq-tool gave up on: still invalid after its fixes, or failed 3 replays. Not sent anywhere; stored in ClickHouse with dlq_topic = 'transactions-dlq-parked'.",
+      "type": "stat",
+      "gridPos": {"h": 4, "w": 6, "x": 18, "y": 0},
+      "datasource": {"type": "grafana-clickhouse-datasource", "uid": "DS_CLICKHOUSE"},
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "sql",
+          "format": 1,
+          "rawSql": "SELECT count() AS Parked FROM fraud_detection.dlq_records WHERE dlq_topic = 'transactions-dlq-parked' AND $__timeFilter(failed_at)"
+        }
+      ],
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background", "textMode": "auto"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}
+        }
+      }
+    },
+    {
+      "id": 5,
+      "title": "DLQ Records per Minute by Error Type",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 4},
+      "datasource": {"type": "grafana-clickhouse-datasource", "uid": "DS_CLICKHOUSE"},
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "sql",
+          "format": 0,
+          "rawSql": "SELECT toStartOfMinute(failed_at) AS time, error_type, count() AS records FROM fraud_detection.dlq_records WHERE dlq_topic != 'transactions-dlq-parked' AND $__timeFilter(failed_at) GROUP BY time, error_type ORDER BY time"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "short", "custom": {"drawStyle": "bars", "fillOpacity": 60, "stacking": {"mode": "normal"}}}},
+      "options": {"tooltip": {"mode": "multi"}}
+    },
+    {
+      "id": 6,
+      "title": "Breakdown by Topic / Stage / Error Type",
+      "type": "table",
+      "gridPos": {"h": 8, "w": 10, "x": 0, "y": 12},
+      "datasource": {"type": "grafana-clickhouse-datasource", "uid": "DS_CLICKHOUSE"},
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "sql",
+          "format": 1,
+          "rawSql": "SELECT dlq_topic, stage, error_type, count() AS records, max(attempt) AS max_attempt FROM fraud_detection.dlq_records WHERE $__timeFilter(failed_at) GROUP BY dlq_topic, stage, error_type ORDER BY records DESC"
+        }
+      ],
+      "options": {"footer": {"show": false}}
+    },
+    {
+      "id": 7,
+      "title": "Top Error Messages",
+      "type": "table",
+      "gridPos": {"h": 8, "w": 14, "x": 10, "y": 12},
+      "datasource": {"type": "grafana-clickhouse-datasource", "uid": "DS_CLICKHOUSE"},
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "sql",
+          "format": 1,
+          "rawSql": "SELECT error_type, substring(error_message, 1, 160) AS message, count() AS records, max(failed_at) AS last_seen FROM fraud_detection.dlq_records WHERE dlq_topic != 'transactions-dlq-parked' AND $__timeFilter(failed_at) GROUP BY error_type, message ORDER BY records DESC LIMIT 20"
+        }
+      ],
+      "options": {"footer": {"show": false}}
+    },
+    {
+      "id": 8,
+      "title": "Latest DLQ Records",
+      "type": "table",
+      "gridPos": {"h": 10, "w": 24, "x": 0, "y": 20},
+      "datasource": {"type": "grafana-clickhouse-datasource", "uid": "DS_CLICKHOUSE"},
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "sql",
+          "format": 1,
+          "rawSql": "SELECT failed_at, dlq_topic, stage, error_type, tx_id, attempt, substring(error_message, 1, 120) AS error, substring(raw_payload, 1, 200) AS payload FROM fraud_detection.dlq_records WHERE $__timeFilter(failed_at) ORDER BY failed_at DESC LIMIT 100"
+        }
+      ],
+      "options": {"footer": {"show": false}}
+    }
+  ]
+}
