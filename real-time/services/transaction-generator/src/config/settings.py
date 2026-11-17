@@ -23,7 +23,7 @@ DEFAULT_RULES = [
      "enabled":   True},
 ]
 
-FRAUD_RATIO = 0.02  
+FRAUD_RATIO = 0.005
 
 WINDOWS = [
     ( 0 * 3600,  3600),  # 14:00-15:00

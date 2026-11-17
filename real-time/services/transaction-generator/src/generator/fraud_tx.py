@@ -146,7 +146,8 @@ def make_impossible_travel_tx(source, target, ws, we, *, accounts=None) -> list:
 
 
 def make_rapid_fanout_tx(source, target, ws, we, *, accounts, n: int = 5) -> list:
-    pool = [a for a in accounts if a["account_id"] != source["account_id"]]
+    pool = [a for a in accounts
+            if a["account_id"] != source["account_id"] and not a["account_id"].startswith(BLACKLIST_ID_PREFIX)]
     targets = random.sample(pool, n)
 
     window_s = min(120, (we - ws).total_seconds())
@@ -162,9 +163,9 @@ def make_rapid_fanout_tx(source, target, ws, we, *, accounts, n: int = 5) -> lis
             amount=random.randint(100_000_000, 300_000_000),
             channel=channel, payment_method=payment_method,
             location=make_location(source), device=device, behavioral_raw=make_behavioral_raw(),
-            fraud_pattern=RAPID_FANOUT if i > 0 else "NONE", is_fraud=i > 0,
+            fraud_pattern=RAPID_FANOUT,
         )
-        for i, (tgt, t) in enumerate(zip(targets, times))
+        for tgt, t in zip(targets, times)
     ]
 
 
@@ -187,7 +188,7 @@ def make_pin_brute_force_tx(source, target, ws, we, *, accounts=None, n: int = 4
                 "pin_retry_count": random.randint(3, 4) if i == 0 else 0,
                 "session_duration_sec": round(random.uniform(10, 18) if i == 0 else random.uniform(1, 2), 1),
             },
-            fraud_pattern=PIN_BRUTE_FORCE if i >= 2 else "NONE", is_fraud=i >= 2,
+            fraud_pattern=PIN_BRUTE_FORCE,
         )
         for i, t in enumerate(times)
     ]

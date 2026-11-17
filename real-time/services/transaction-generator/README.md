@@ -19,7 +19,7 @@ decisions can be evaluated.
   point/prefix (GPS/network noise), not fully random.
 - `behavioral_raw` (PIN retry count, session duration) is generated fresh per
   transaction — these are session attributes, not identity attributes, so they aren't account-bound.
-- Injects ~2% fraud on top of normal traffic, one of five scenarios per injection
+- Injects ~0.5% fraud on top of normal traffic, one of five scenarios per injection
   (`generator/fraud_tx.py`):
 
   | `fraud_pattern` | Shape | Caught by |
@@ -27,8 +27,12 @@ decisions can be evaluated.
   | `HIGH_AMOUNT_SINGLE` | one transfer of 1–2B VND | Rule `AMOUNT_THRESHOLD` |
   | `BLACKLISTED_TARGET` | one transfer to a blacklisted mule | Rule `BLACKLIST_<account>` |
   | `IMPOSSIBLE_TRAVEL` | 2 tx 1–5 min apart, the 2nd ≥ 1,350 km/h away (only the 2nd is fraud) | CEP `IMPOSSIBLE_TRAVEL` |
-  | `RAPID_FANOUT` | 5 transfers of 100–300M VND to 5 targets within 2 min (all but the 1st are fraud) | CEP `RAPID_FANOUT` |
-  | `PIN_BRUTE_FORCE` | a 3–4 PIN-retry probe, then 3 large fast transfers within 1 min (the last 2 are fraud) | CEP `PIN_BRUTE_FORCE` |
+  | `RAPID_FANOUT` | 5 transfers of 100–300M VND to 5 targets within 2 min (all 5 are fraud; CEP can only flag from the 2nd) | CEP `RAPID_FANOUT` |
+  | `PIN_BRUTE_FORCE` | a 3–4 PIN-retry probe, then 3 large fast transfers within 1 min (all 4 are fraud; CEP flags from the 1st transfer) | CEP `PIN_BRUTE_FORCE` |
+
+  Labels say who made the transaction (the fraudster or the account owner), not what a detector
+  can catch, so the dashboards measure the detection gap. Normal traffic and fraud scenarios never
+  send to blacklisted accounts, except `BLACKLISTED_TARGET`.
 
 - Each simulated window is sent in event-time order, so per-account sequences reach Flink in the
   order they happened.
@@ -113,8 +117,9 @@ waits 2s so they reach Flink's broadcast state before the first transaction.
 Every real second the generator then sends one simulated window (1–4 simulated hours, a full
 simulated day every 21 seconds):
 
-- `TPS` normal transactions plus ~`FRAUD_RATIO` (2%) fraud transactions on top — e.g. `--tps 500`
-  sends ~510 tx/s. Fraud scenarios emit 1–5 tx each, so the fraud count per second is approximate.
+- `TPS` normal transactions plus ~`FRAUD_RATIO` (0.5%) fraud transactions on top — e.g. `--tps 1000`
+  sends ~1,005 tx/s. Fraud scenarios emit 1–5 tx each, so a window may get more or none; the shortfall
+  or overshoot carries over to the next windows, so the ratio holds on average at any TPS.
 - To Kafka `transactions`: the payload **without** `is_fraud`/`fraud_pattern`, plus `produced_at`
   (wall-clock UTC, stamped in `send()` right before `producer.produce()` — not when the window is
   generated, since windows wait up to `QUEUE_BUFFER_SECONDS` in the queue).

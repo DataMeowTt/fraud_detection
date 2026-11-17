@@ -14,9 +14,9 @@ import java.time.Duration;
 import java.time.Instant;
 
 /**
- * ALERT: a transaction with 3+ PIN retries, followed by 2+ more transactions from the same
- * account within a 120s window. The retry-heavy transaction arms the pattern; the 2nd follow-up
- * and every one after it inside the window match.
+ * ALERT: a transaction with 3+ PIN retries, followed by more transactions from the same account
+ * within a 120s window. The retry-heavy transaction arms the pattern; every follow-up inside the
+ * window matches (from the 1st one, the first withdrawal after the PIN was cracked).
  */
 public class PinBruteForcePattern implements CepPattern {
 
@@ -28,7 +28,7 @@ public class PinBruteForcePattern implements CepPattern {
 
     public PinBruteForcePattern(RuntimeContext ctx, ParameterTool params) {
         this.minPinRetries = params.getInt("cep.pin-brute-force.min-pin-retries", 3);
-        this.followUps     = params.getInt("cep.pin-brute-force.follow-ups", 2);
+        this.followUps     = params.getInt("cep.pin-brute-force.follow-ups", 1);
         this.window        = Duration.ofSeconds(params.getLong("cep.pin-brute-force.window.seconds", 120));
         Duration stateTtl = Duration.ofMinutes(params.getLong("cep.pin-brute-force.state.ttl.minutes", 5));
 

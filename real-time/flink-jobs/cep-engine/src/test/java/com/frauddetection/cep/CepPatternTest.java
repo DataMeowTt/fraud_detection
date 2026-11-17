@@ -202,17 +202,15 @@ class CepPatternTest {
     }
 
     @Test
-    void pinBruteForce_triggersOnSecondFollowUpAfterHighPinRetries() throws Exception {
+    void pinBruteForce_triggersOnFirstFollowUpAfterHighPinRetries() throws Exception {
         var harness = newHarness(PinBruteForcePattern::new);
         Instant base = Instant.parse("2026-01-01T00:00:00Z");
 
         process(harness, withPinRetries("ACC1", 4, base));
         assertFalse(lastResult(harness), "the retry-heavy tx only arms the pattern");
         process(harness, withPinRetries("ACC1", 0, base.plusSeconds(10)));
-        assertFalse(lastResult(harness), "1st follow-up must not trigger yet");
+        assertTrue(lastResult(harness), "1st follow-up (first withdrawal after the PIN was cracked) must trigger");
         process(harness, withPinRetries("ACC1", 0, base.plusSeconds(20)));
-        assertTrue(lastResult(harness), "2nd follow-up within window must trigger");
-        process(harness, withPinRetries("ACC1", 0, base.plusSeconds(30)));
         assertTrue(lastResult(harness), "every later follow-up within window must trigger");
     }
 
@@ -233,9 +231,8 @@ class CepPatternTest {
         Instant base = Instant.parse("2026-01-01T00:00:00Z");
 
         process(harness, withPinRetries("ACC1", 3, base));
-        process(harness, withPinRetries("ACC1", 0, base.plusSeconds(60)));
         process(harness, withPinRetries("ACC1", 0, base.plusSeconds(150)));
-        assertFalse(lastResult(harness), "2nd follow-up came after the 120s window closed");
+        assertFalse(lastResult(harness), "follow-up came after the 120s window closed");
     }
 
     @Test

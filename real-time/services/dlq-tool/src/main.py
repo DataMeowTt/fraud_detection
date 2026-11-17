@@ -67,13 +67,6 @@ def to_dlq_message(msg) -> DlqMessage:
     return DlqMessage(msg.topic(), msg.partition(), msg.offset(), record)
 
 
-def copy_to_clickhouse(parked: list) -> None:
-    try:
-        insert_parked(parked)
-    except Exception as e:
-        print(f"[dlq] warning: {len(parked)} dropped record(s) not copied to ClickHouse: {e}")
-
-
 def cmd_run(args) -> None:
     with open(SCHEMA_PATH) as f:
         schema = json.load(f)
@@ -130,7 +123,11 @@ def cmd_run(args) -> None:
                              f"exiting without committing")
             else:
                 print(f"[drop]   {label} {decision.reason[:200]}")
-                copy_to_clickhouse([parked_record(m.record, decision.reason)])
+                # ClickHouse is the only record of a drop (there is no parked topic), so it must land before commit
+                try:
+                    insert_parked([parked_record(m.record, decision.reason)])
+                except Exception as e:
+                    sys.exit(f"[dlq] drop of {label} not written to ClickHouse ({e}); exiting without committing")
 
             consumer.commit(message=msg, asynchronous=False)
     finally:
