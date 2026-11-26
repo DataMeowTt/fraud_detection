@@ -48,11 +48,15 @@ Nguyên tắc:
 
 ## 2. Image và cấu hình Flink (`real-time/infra/flink`, compose)
 - [ ] **Dockerfile:** thêm các jar Iceberg (nếu chưa shade), build `--platform linux/arm64`, push lên `fraud-detection/fraud-flink`.
-- [ ] **Jar của job phải có sẵn trên Flink khi máy khởi động**, vì `fresh_run` gọi `/jars` qua REST. Cách làm: cho script khởi động upload jar có sẵn trong image, hoặc cho `fresh_run` tự upload nếu thiếu.
-- [ ] **`FLINK_PROPERTIES`:**
+  > Dockerfile xong và đã build arm64 local thành công: multi-stage (Maven JDK 17 build jar job → `flink:1.20-java17`), Iceberg 1.9.2 + Hadoop 3.4.2 trong `/opt/flink/lib`, jar job ở `/opt/flink/jobs/`, schema bake vào `/opt/flink/schemas/`. Build context là `real-time/` (thêm `real-time/.dockerignore`), nên compose local cũ (`build: ./flink`) không build được nữa (dọn ở mục 11).
+  > **Chưa push**: push ECR là thay đổi trên AWS, chờ bạn duyệt. Lệnh: `AWS_PROFILE=fraud-detection infra/scripts/build-images.sh --push fraud-flink` (tag `latest` + commit).
+- [x] **Jar của job phải có sẵn trên Flink khi máy khởi động**, vì `fresh_run` gọi `/jars` qua REST. Cách làm: cho script khởi động upload jar có sẵn trong image, hoặc cho `fresh_run` tự upload nếu thiếu.
+  > Service one-shot `flink-jar-upload` trong compose (cùng image) chờ REST của JobManager rồi upload `/opt/flink/jobs/decision-aggregator.jar` nếu `/jars` chưa có. Không cần `start.sh`. Đã thử với JobManager local: lần 1 upload, lần 2 bỏ qua.
+- [x] **`FLINK_PROPERTIES`:**
   - `state.checkpoints.dir: s3://<bucket>/flink/checkpoints`, `state.savepoints.dir: s3://<bucket>/flink/savepoints`.
   - Bỏ `s3.endpoint`, `s3.path.style.access`, `s3.access-key`, `s3.secret-key`.
   - `taskmanager.memory.process.size: 18g`, `jobmanager.memory.process.size: 2g`.
+  > Trong `real-time/infra/aws/docker-compose.yml` (mục 9 bổ sung các service còn lại). Thêm `s3.endpoint.region: ${AWS_REGION}` (không phải endpoint, chỉ chỉ định region cho S3A). Bỏ `execution.checkpointing.mode`: job tự đặt theo `CHECKPOINT_MODE`.
 
 ## 3. Kafka
 - [ ] **Chạy 1 broker KRaft**, heap 2 GB.

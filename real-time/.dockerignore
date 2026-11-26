@@ -1,0 +1,8 @@
+# Build context of infra/flink/Dockerfile is real-time/: it needs flink-jobs/ sources and schemas/ only.
+**/target
+**/.venv
+**/__pycache__
+**/.pytest_cache
+docs
+performance
+benchmarks

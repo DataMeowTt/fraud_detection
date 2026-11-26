@@ -1,0 +1,43 @@
+#!/bin/bash
+# Build the project images for the stack-node (linux/arm64) and, with --push, push them to ECR.
+#   infra/scripts/build-images.sh [--push] [image ...]      images: fraud-flink (default: all)
+# --push needs AWS_PROFILE with ECR push rights; tags: latest + the git commit.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+REGION="ap-southeast-1"
+PUSH=false
+IMAGES=()
+for arg in "$@"; do
+  case "$arg" in
+    --push) PUSH=true ;;
+    *) IMAGES+=("$arg") ;;
+  esac
+done
+[ ${#IMAGES[@]} -gt 0 ] || IMAGES=(fraud-flink)
+
+# image -> "build context|Dockerfile"
+context() {
+  case "$1" in
+    fraud-flink) echo "$ROOT/real-time|$ROOT/real-time/infra/flink/Dockerfile" ;;
+    *) echo "unknown image: $1" >&2; exit 1 ;;
+  esac
+}
+
+TAG="$(git -C "$ROOT" rev-parse --short HEAD)"
+if $PUSH; then
+  ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
+  REGISTRY="$ACCOUNT.dkr.ecr.$REGION.amazonaws.com"
+  aws ecr get-login-password --region "$REGION" | docker login --username AWS --password-stdin "$REGISTRY"
+  OUTPUT=(--push)
+else
+  REGISTRY="local"
+  OUTPUT=(--load)
+fi
+
+for image in "${IMAGES[@]}"; do
+  IFS='|' read -r CTX DOCKERFILE <<< "$(context "$image")"
+  NAME="$REGISTRY/fraud-detection/$image"
+  echo "── $NAME:{latest,$TAG}"
+  docker buildx build --platform linux/arm64 -f "$DOCKERFILE" -t "$NAME:latest" -t "$NAME:$TAG" "${OUTPUT[@]}" "$CTX"
+done

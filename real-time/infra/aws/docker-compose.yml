@@ -1,0 +1,85 @@
+# stack-node (AWS). Started by /usr/local/bin/fraud-deploy at boot from /opt/fraud:
+#   docker compose --env-file /etc/fraud/instance.env up -d
+# instance.env: AWS_REGION, S3_BUCKET, WAREHOUSE, GLUE_DATABASE, ATHENA_WORKGROUP, ECR_REGISTRY, PUBLIC_IP, ...
+# No access keys anywhere: every container gets the instance role from IMDS (hop limit 2).
+# Admin UIs listen on 127.0.0.1 only, reached with infra/scripts/tunnel.sh.
+name: fraud
+
+services:
+  jobmanager:
+    image: ${ECR_REGISTRY}/fraud-detection/fraud-flink:${IMAGE_TAG:-latest}
+    container_name: jobmanager
+    hostname: jobmanager
+    command: jobmanager
+    ports:
+      - "127.0.0.1:8081:8081"
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      AWS_REGION: ${AWS_REGION}
+      S3_BUCKET: ${S3_BUCKET}
+      WAREHOUSE: ${WAREHOUSE}
+      GLUE_DATABASE: ${GLUE_DATABASE}
+      CHECKPOINT_MODE: ${CHECKPOINT_MODE:-EXACTLY_ONCE}
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: jobmanager
+        jobmanager.memory.process.size: 2g
+        parallelism.default: 6
+        state.backend.type: ${FLINK_STATE_BACKEND:-hashmap}
+        state.checkpoints.dir: s3://${S3_BUCKET}/flink/checkpoints
+        state.savepoints.dir: s3://${S3_BUCKET}/flink/savepoints
+        s3.endpoint.region: ${AWS_REGION}
+        execution.checkpointing.interval: 60s
+        restart-strategy.type: fixed-delay
+        restart-strategy.fixed-delay.attempts: 5
+        restart-strategy.fixed-delay.delay: 10 s
+        metrics.reporters: prom
+        metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
+        metrics.reporter.prom.port: 9249
+    restart: unless-stopped
+
+  taskmanager:
+    image: ${ECR_REGISTRY}/fraud-detection/fraud-flink:${IMAGE_TAG:-latest}
+    container_name: taskmanager
+    hostname: taskmanager
+    command: taskmanager
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      AWS_REGION: ${AWS_REGION}
+      S3_BUCKET: ${S3_BUCKET}
+      WAREHOUSE: ${WAREHOUSE}
+      GLUE_DATABASE: ${GLUE_DATABASE}
+      CHECKPOINT_MODE: ${CHECKPOINT_MODE:-EXACTLY_ONCE}
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: jobmanager
+        taskmanager.memory.process.size: 18g
+        taskmanager.numberOfTaskSlots: 6
+        parallelism.default: 6
+        state.backend.type: ${FLINK_STATE_BACKEND:-hashmap}
+        state.checkpoints.dir: s3://${S3_BUCKET}/flink/checkpoints
+        state.savepoints.dir: s3://${S3_BUCKET}/flink/savepoints
+        s3.endpoint.region: ${AWS_REGION}
+        execution.checkpointing.interval: 60s
+        restart-strategy.type: fixed-delay
+        restart-strategy.fixed-delay.attempts: 5
+        restart-strategy.fixed-delay.delay: 10 s
+        metrics.reporters: prom
+        metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
+        metrics.reporter.prom.port: 9249
+    depends_on:
+      - jobmanager
+    restart: unless-stopped
+
+  # One-shot: puts the job jar baked into the image on the JobManager (/jars), where fresh_run finds it
+  flink-jar-upload:
+    image: ${ECR_REGISTRY}/fraud-detection/fraud-flink:${IMAGE_TAG:-latest}
+    container_name: flink-jar-upload
+    entrypoint: ["/bin/sh", "/opt/flink/bin/upload-job-jar.sh"]
+    environment:
+      FLINK_URL: http://jobmanager:8081
+    depends_on:
+      - jobmanager
+    restart: on-failure
