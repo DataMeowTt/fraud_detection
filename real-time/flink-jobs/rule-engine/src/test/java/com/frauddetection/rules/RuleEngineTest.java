@@ -1,11 +1,17 @@
 package com.frauddetection.rules;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.frauddetection.common.model.FraudRule;
 import com.frauddetection.common.model.Transaction;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -15,17 +21,11 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.sql.Connection;
-import java.sql.DriverManager;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Calendar;
 import java.util.List;
 import java.util.Properties;
-import java.util.TimeZone;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -36,8 +36,8 @@ class RuleEngineTest {
 
     private static final String KAFKA_BOOTSTRAP_SERVERS = System.getenv()
             .getOrDefault("KAFKA_BOOTSTRAP_SERVERS", "localhost:29092");
-    private static final String CLICKHOUSE_URL = System.getenv()
-            .getOrDefault("CLICKHOUSE_URL", "jdbc:clickhouse://localhost:8123/fraud_detection");
+    // ALERT / BLOCK decisions, published by the job's FraudAlertSink as soon as they are decided
+    private static final String ALERTS_TOPIC = "fraud-alerts";
 
     // outside the generator's ACC_00000..ACC_19999 pool, and still valid against transaction-schema.json
     private static final List<String> TEST_ACCOUNT_IDS = List.of(
@@ -48,22 +48,19 @@ class RuleEngineTest {
     private static final Path RESULTS_CSV = Paths.get("..", "..", "performance", "rule_update_latency.csv");
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final Calendar UTC_CALENDAR = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
 
     private record LatencyResult(String accountId, Instant ruleSentAt, Instant firstBlockDecidedAt, long latencyMs) {}
 
     @Test
     void ruleUpdateLatency_isStableAcrossRepeatedRuns() throws Exception {
-        KafkaProducer<String, String> producer = createProducer();
         List<LatencyResult> results = new ArrayList<>();
-        try {
+        try (KafkaProducer<String, String> producer = createProducer();
+             KafkaConsumer<String, String> alerts = createAlertsConsumer()) {
             for (String accountId : TEST_ACCOUNT_IDS) {
-                LatencyResult result = measureRuleUpdateLatency(producer, accountId);
+                LatencyResult result = measureRuleUpdateLatency(producer, alerts, accountId);
                 results.add(result);
                 System.out.printf("[Latency] account=%s  Rule -> BLOCK = %d ms%n", result.accountId(), result.latencyMs());
             }
-        } finally {
-            producer.close();
         }
 
         double avgMs = results.stream().mapToLong(LatencyResult::latencyMs).average().orElse(Double.NaN);
@@ -76,13 +73,17 @@ class RuleEngineTest {
         }
     }
 
-    private static LatencyResult measureRuleUpdateLatency(KafkaProducer<String, String> producer, String accountId) throws Exception {
+    private static LatencyResult measureRuleUpdateLatency(KafkaProducer<String, String> producer,
+                                                          KafkaConsumer<String, String> alerts,
+                                                          String accountId) throws Exception {
+        alerts.seekToEnd(alerts.assignment());
+        alerts.assignment().forEach(alerts::position);  // resolve the lazy seek before anything is sent
         sendTransactions(producer, accountId, PRE_RULE_TX_COUNT);
         Instant ruleSentAt = sendBlockRule(producer, accountId);
         sendTransactions(producer, accountId, POST_RULE_TX_COUNT);
         producer.flush();
 
-        Instant firstBlockDecidedAt = waitForFirstBlockDecision(accountId, ruleSentAt);
+        Instant firstBlockDecidedAt = waitForFirstBlockDecision(alerts, accountId, ruleSentAt);
         long latencyMs = firstBlockDecidedAt.toEpochMilli() - ruleSentAt.toEpochMilli();
         return new LatencyResult(accountId, ruleSentAt, firstBlockDecidedAt, latencyMs);
     }
@@ -108,6 +109,19 @@ class RuleEngineTest {
         props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
         props.put(ProducerConfig.ACKS_CONFIG, "1");
         return new KafkaProducer<>(props);
+    }
+
+    private static KafkaConsumer<String, String> createAlertsConsumer() {
+        Properties props = new Properties();
+        props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, KAFKA_BOOTSTRAP_SERVERS);
+        props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
+        props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
+        props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "false");
+        KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props);
+        consumer.assign(consumer.partitionsFor(ALERTS_TOPIC).stream()
+                .map(p -> new TopicPartition(p.topic(), p.partition()))
+                .toList());
+        return consumer;
     }
 
     private static Instant sendBlockRule(KafkaProducer<String, String> producer, String accountId) throws Exception {
@@ -158,32 +172,27 @@ class RuleEngineTest {
         }
     }
 
-    private static Instant waitForFirstBlockDecision(String accountId, Instant sentAfter) throws Exception {
-        String sql = """
-                SELECT decided_at
-                FROM fraud_detection.decision_transactions
-                WHERE source_account_id = ?
-                  AND decision = 'BLOCK'
-                  AND produced_at >= ?
-                ORDER BY decided_at ASC
-                LIMIT 1
-                """;
-
-        try (Connection conn = DriverManager.getConnection(CLICKHOUSE_URL)) {
-            for (int attempt = 0; attempt < POLL_TIMEOUT_SECS; attempt++) {
-                try (PreparedStatement stmt = conn.prepareStatement(sql)) {
-                    stmt.setString(1, accountId);
-                    stmt.setTimestamp(2, Timestamp.from(sentAfter));
-                    try (ResultSet rs = stmt.executeQuery()) {
-                        if (rs.next()) {
-                            return rs.getTimestamp("decided_at", UTC_CALENDAR).toInstant();
-                        }
+    private static Instant waitForFirstBlockDecision(KafkaConsumer<String, String> alerts, String accountId,
+                                                     Instant sentAfter) throws Exception {
+        Instant deadline = Instant.now().plusSeconds(POLL_TIMEOUT_SECS);
+        Instant first = null;
+        while (Instant.now().isBefore(deadline)) {
+            for (ConsumerRecord<String, String> record : alerts.poll(Duration.ofMillis(500))) {
+                JsonNode alert = MAPPER.readTree(record.value());
+                if (accountId.equals(alert.path("source_account_id").asText())
+                        && "BLOCK".equals(alert.path("decision").asText())
+                        && !Instant.parse(alert.path("produced_at").asText()).isBefore(sentAfter)) {
+                    Instant decidedAt = Instant.parse(alert.path("decided_at").asText());
+                    if (first == null || decidedAt.isBefore(first)) {
+                        first = decidedAt;
                     }
                 }
-                Thread.sleep(1000);
+            }
+            if (first != null) {
+                return first;
             }
         }
-        fail("No BLOCK decision found for account " + accountId + " within " + POLL_TIMEOUT_SECS + "s");
+        fail("No BLOCK decision for account " + accountId + " on " + ALERTS_TOPIC + " within " + POLL_TIMEOUT_SECS + "s");
         throw new IllegalStateException("unreachable");
     }
 }

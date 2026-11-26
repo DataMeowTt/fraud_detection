@@ -19,22 +19,32 @@ Nguyên tắc:
 ---
 
 ## 1. Flink job (`real-time/flink-jobs`)
-- [ ] **Thêm dependency** `iceberg-flink-runtime-1.20` và `iceberg-aws-bundle` (Iceberg 1.7 trở lên, ghim version cụ thể). Shade vào jar, hoặc copy vào `/opt/flink/lib` trong image.
-- [ ] **Catalog dùng chung:** `GlueCatalog` + `S3FileIO`, warehouse và region đọc từ env (`WAREHOUSE`, `AWS_REGION`). Không cấu hình endpoint hay access key.
-- [ ] **`decision_transactions`:** thay `ClickHouseSink` ([DecisionAggregatorJob.java:100](../real-time/flink-jobs/decision-aggregator/src/main/java/com/frauddetection/aggregator/DecisionAggregatorJob.java#L100)) bằng `FlinkSink.forRowData(...)` ghi vào `fraud.decision_transactions`. Map `FraudDecision` sang 12 cột, timestamp ở UTC độ chính xác micro giây.
-- [ ] **`enriched_transactions`:** thay `ClickHouseSink.enriched()` bằng sink ghi `fraud.enriched_transactions`. **Thêm `produced_at`** (cột này dùng để phân vùng).
-- [ ] **`dlq_records`:** thay 2 `DlqClickHouseSink` bằng một sink Iceberg duy nhất ghi `fraud.dlq_records`. Giữ nguyên các sink ghi vào topic DLQ trên Kafka.
-- [ ] **`raw_transactions`:** thêm `KafkaSource` đọc topic `raw-transactions` (có nhãn), map sang schema `raw_transactions` rồi ghi `fraud.raw_transactions`. **Không nối nhánh này vào pipeline phát hiện gian lận.**
-- [ ] **Cấu hình chung cho mọi sink:** `distributionMode(HASH)`, `writeParallelism(1–2)`, `upsert(false)`.
+- [x] **Thêm dependency** `iceberg-flink-runtime-1.20` và `iceberg-aws-bundle` (Iceberg 1.7 trở lên, ghim version cụ thể). Shade vào jar, hoặc copy vào `/opt/flink/lib` trong image.
+  > Iceberg `1.9.2`, scope `provided`; jar nằm trong `/opt/flink/lib` của image (mục 2) vì shade sẽ cộng ~145 MB vào jar job. Cần thêm `hadoop-client-api`/`hadoop-client-runtime` `3.4.2` (iceberg-flink dùng class `Configuration` của Hadoop). `xgboost4j` được exclude Kryo 5 (trùng package với Kryo của Flink).
+- [x] **Catalog dùng chung:** `GlueCatalog` + `S3FileIO`, warehouse và region đọc từ env (`WAREHOUSE`, `AWS_REGION`). Không cấu hình endpoint hay access key.
+  > `aggregator/sink/IcebergSink.java`. Database lấy từ `GLUE_DATABASE` (mặc định `fraud`).
+- [x] **`decision_transactions`:** thay `ClickHouseSink` ([DecisionAggregatorJob.java:100](../real-time/flink-jobs/decision-aggregator/src/main/java/com/frauddetection/aggregator/DecisionAggregatorJob.java#L100)) bằng `FlinkSink.forRowData(...)` ghi vào `fraud.decision_transactions`. Map `FraudDecision` sang 12 cột, timestamp ở UTC độ chính xác micro giây.
+- [x] **`enriched_transactions`:** thay `ClickHouseSink.enriched()` bằng sink ghi `fraud.enriched_transactions`. **Thêm `produced_at`** (cột này dùng để phân vùng).
+- [x] **`dlq_records`:** thay 2 `DlqClickHouseSink` bằng một sink Iceberg duy nhất ghi `fraud.dlq_records`. Giữ nguyên các sink ghi vào topic DLQ trên Kafka.
+- [x] **`raw_transactions`:** thêm `KafkaSource` đọc topic `raw-transactions` (có nhãn), map sang schema `raw_transactions` rồi ghi `fraud.raw_transactions`. **Không nối nhánh này vào pipeline phát hiện gian lận.**
+  > Format message (generator làm ở mục 5): đúng JSON gửi lên `transactions` (có `produced_at`) + `is_fraud`, `fraud_pattern`; không gửi warmup. Message hỏng bị log và bỏ qua. Consumer group `decision-aggregator-raw`.
+- [x] **Cấu hình chung cho mọi sink:** `distributionMode(HASH)`, `writeParallelism(1–2)`, `upsert(false)`.
+  > 2 writer cho decision/enriched/raw, 1 cho dlq.
 - [ ] **Checkpoint:** giữ chu kỳ 60 giây. Thử `EXACTLY_ONCE` (để không có bản trùng) và đo p99 so với `AT_LEAST_ONCE`.
-- [ ] **ModelLoader:** bỏ MinIO, đọc `s3://<bucket>/models/model_detection.json` bằng AWS SDK (instance role). Xoá `minioadmin`/`minioadmin123` trong `ml-scoring.properties`.
-- [ ] **Dọn dẹp:** xoá dependency JDBC của ClickHouse, các class `ClickHouseSink` và `DlqClickHouseSink`, biến `CLICKHOUSE_URL`.
-- [ ] **Test:** `RuleEngineTest` đang chờ quyết định BLOCK xuất hiện trong ClickHouse. Đổi sang đọc topic `fraud-alerts` (nối `FraudAlertSink`) hoặc Athena. Cách Athena sẽ cộng thêm độ trễ commit khoảng 60 giây vào kết quả đo.
-- [ ] *(Nên làm)* **Metric độ trễ cho Prometheus:** histogram `decided_at − kafka_at` trong `DecisionMerger`, để Grafana hiển thị độ trễ mà không cần SQL.
+  > Chưa xong: code đã giữ 60 s, mặc định `EXACTLY_ONCE`, đổi bằng env `CHECKPOINT_MODE=AT_LEAST_ONCE` (không cần build lại). Phần **đo p99** cần chạy trên AWS nên để lại mục 10.
+- [x] **ModelLoader:** bỏ MinIO, đọc `s3://<bucket>/models/model_detection.json` bằng AWS SDK (instance role). Xoá `minioadmin`/`minioadmin123` trong `ml-scoring.properties`.
+  > Đọc `s3://$S3_BUCKET/$MODEL_KEY` (`S3_BUCKET` có sẵn trong `instance.env`, `MODEL_KEY` mặc định `models/model_detection.json`). AWS SDK lấy từ `iceberg-aws-bundle`.
+- [x] **Dọn dẹp:** xoá dependency JDBC của ClickHouse, các class `ClickHouseSink` và `DlqClickHouseSink`, biến `CLICKHOUSE_URL`.
+  > Xoá luôn `ClickHouseSinkTest` và dependency MinIO. `CLICKHOUSE_URL` còn ở dlq-tool, dashboard, `load-accounts.sh`, compose cũ: thuộc mục 4, 6, 8, 11.
+- [x] **Test:** `RuleEngineTest` đang chờ quyết định BLOCK xuất hiện trong ClickHouse. Đổi sang đọc topic `fraud-alerts` (nối `FraudAlertSink`) hoặc Athena. Cách Athena sẽ cộng thêm độ trễ commit khoảng 60 giây vào kết quả đo.
+  > Chọn `fraud-alerts`. Repo chưa có `FraudAlertSink` (chỉ có trong docs) nên đã viết mới: ghi mọi quyết định ALERT/BLOCK (không tính warmup) dạng JSON, key `tx_id`. Topic `fraud-alerts` được tạo ở mục 3.
+- [x] *(Nên làm)* **Metric độ trễ cho Prometheus:** histogram `decided_at − kafka_at` trong `DecisionMerger`, để Grafana hiển thị độ trễ mà không cần SQL.
+  > Histogram `decisionLatencyMs` (`DescriptiveStatisticsHistogram`, 10.000 mẫu gần nhất mỗi subtask, bỏ warmup). Trên Prometheus: `flink_taskmanager_job_task_operator_decisionLatencyMs{quantile="0.99"}`, mỗi subtask một series.
 - [ ] **Kiểm chứng:**
   - `mvn test` xanh.
   - Job chạy khoảng 2 phút thì `warehouse/fraud.db/*/data/` có file Parquet.
   - Athena `SELECT count(*)` của cả 4 bảng đều lớn hơn 0.
+  > Chưa xong: `mvn test` xanh (63 test), gồm `IcebergSinkTest` chạy job trên MiniCluster ghi cả 4 bảng vào bảng Iceberg cục bộ dựng từ schema + partition của `create_tables.py` rồi đọc lại. Phải chạy bằng **JDK 17** (`JAVA_HOME=$(/usr/libexec/java_home -v 17) mvn test`), giống image Flink; trên JDK 23+ Hadoop lỗi `getSubject is not supported`. Kiểm tra Parquet trên S3 và Athena cần stack chạy trên AWS: để lại mục 10.
 
 ## 2. Image và cấu hình Flink (`real-time/infra/flink`, compose)
 - [ ] **Dockerfile:** thêm các jar Iceberg (nếu chưa shade), build `--platform linux/arm64`, push lên `fraud-detection/fraud-flink`.

@@ -7,6 +7,8 @@ import org.apache.flink.api.common.state.StateTtlConfig;
 import org.apache.flink.api.common.state.ValueState;
 import org.apache.flink.api.common.state.ValueStateDescriptor;
 import org.apache.flink.configuration.Configuration;
+import org.apache.flink.metrics.Histogram;
+import org.apache.flink.runtime.metrics.DescriptiveStatisticsHistogram;
 import org.apache.flink.streaming.api.functions.KeyedProcessFunction;
 import org.apache.flink.util.Collector;
 
@@ -24,12 +26,16 @@ import java.util.List;
  * If a part is still missing after JOIN_TIMEOUT_MS: a lone SOURCE part is decided without target_receiving_3h
  * (NaN); a lone TARGET part is dropped (its SOURCE copy was dead-lettered).
  * ML scores are batched across keys (up to MAX_BATCH_SIZE or MAX_WAIT_MS) to amortize the XGBoost call.
+ * <p>
+ * Metric decisionLatencyMs: histogram of decided_at - kafka_at (non-warmup txs), exported to Prometheus as
+ * flink_taskmanager_job_task_operator_decisionLatencyMs{quantile="0.99",...}, one series per subtask.
  */
 public class DecisionMerger extends KeyedProcessFunction<String, PartialResult, FraudDecision> {
 
     static final long JOIN_TIMEOUT_MS = 2_000;
     private static final int MAX_BATCH_SIZE = 1024;
     private static final long MAX_WAIT_MS = 30;
+    private static final int LATENCY_WINDOW = 10_000;  // decisions kept per subtask for the quantiles
 
     private static class PendingScore {
         final PartialResult source;
@@ -44,6 +50,7 @@ public class DecisionMerger extends KeyedProcessFunction<String, PartialResult, 
     private transient ValueState<PartialResult> firstPart;
     private FraudScorer fraudScorer;
     private transient List<PendingScore> pendingBatch;
+    private transient Histogram decisionLatencyMs;
 
     @Override
     public void open(Configuration parameters) throws Exception {
@@ -52,9 +59,11 @@ public class DecisionMerger extends KeyedProcessFunction<String, PartialResult, 
         firstPart = getRuntimeContext().getState(desc);
         fraudScorer = openScorer();
         pendingBatch = new ArrayList<>();
+        decisionLatencyMs = getRuntimeContext().getMetricGroup()
+                .histogram("decisionLatencyMs", new DescriptiveStatisticsHistogram(LATENCY_WINDOW));
     }
 
-    // overridden in tests (no MinIO)
+    // overridden in tests (no S3)
     FraudScorer openScorer() throws Exception {
         FraudScorer scorer = new FraudScorer();
         scorer.open();
@@ -83,7 +92,7 @@ public class DecisionMerger extends KeyedProcessFunction<String, PartialResult, 
             throws Exception {
         if (source.decision != null) {
             source.decision.decidedAt = Instant.now().toString();  // latency includes the join
-            out.collect(source.decision);
+            emit(source.decision, out);
             return;
         }
         // P2P only, as in training: for merchants / own accounts the count only reflects traffic
@@ -157,7 +166,14 @@ public class DecisionMerger extends KeyedProcessFunction<String, PartialResult, 
         FraudDecision mlDecision = new FraudDecision(pending.source.tx, fraudScorer.decide(mlScore), null);
         mlDecision.mlScore = mlScore;
         mlDecision.features = pending.source.features;
-        out.collect(mlDecision);
+        emit(mlDecision, out);
         pendingBatch.remove(pending);
+    }
+
+    private void emit(FraudDecision d, Collector<FraudDecision> out) {
+        if (d.kafkaAt != null && !d.warmup) {
+            decisionLatencyMs.update(Instant.parse(d.decidedAt).toEpochMilli() - Instant.parse(d.kafkaAt).toEpochMilli());
+        }
+        out.collect(d);
     }
 }

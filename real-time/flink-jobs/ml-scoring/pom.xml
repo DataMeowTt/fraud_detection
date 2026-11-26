@@ -49,10 +49,10 @@
             <artifactId>jedis</artifactId>
         </dependency>
 
-        <!-- MinIO client — model downloaded from object storage at job startup -->
+        <!-- AWS SDK v2 (S3) — model downloaded from S3 at job startup; provided by iceberg-aws-bundle in /opt/flink/lib -->
         <dependency>
-            <groupId>io.minio</groupId>
-            <artifactId>minio</artifactId>
+            <groupId>org.apache.iceberg</groupId>
+            <artifactId>iceberg-aws-bundle</artifactId>
         </dependency>
 
         <dependency>

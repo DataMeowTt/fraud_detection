@@ -29,6 +29,8 @@
         <jackson.version>2.17.2</jackson.version>
         <log4j.version>2.23.1</log4j.version>
         <junit.version>5.10.2</junit.version>
+        <iceberg.version>1.9.2</iceberg.version>
+        <hadoop.version>3.4.2</hadoop.version>
     </properties>
 
     <dependencyManagement>
@@ -102,21 +104,46 @@
                 <version>${log4j.version}</version>
             </dependency>
 
-            <!-- ClickHouse JDBC -->
+            <!-- Flink Table runtime (RowData, InternalTypeInfo) used by the Iceberg sinks; shipped in flink-dist -->
             <dependency>
-                <groupId>com.clickhouse</groupId>
-                <artifactId>clickhouse-jdbc</artifactId>
-                <version>0.6.5</version>
+                <groupId>org.apache.flink</groupId>
+                <artifactId>flink-table-common</artifactId>
+                <version>${flink.version}</version>
+                <scope>provided</scope>
             </dependency>
             <dependency>
-                <groupId>com.clickhouse</groupId>
-                <artifactId>clickhouse-http-client</artifactId>
-                <version>0.6.5</version>
+                <groupId>org.apache.flink</groupId>
+                <artifactId>flink-table-runtime</artifactId>
+                <version>${flink.version}</version>
+                <scope>provided</scope>
+            </dependency>
+
+            <!-- Iceberg (GlueCatalog + S3FileIO) and the AWS SDK v2. Provided: the Flink image copies these jars
+                 (+ Hadoop, which iceberg-flink needs for its Configuration class) into /opt/flink/lib
+                 (real-time/infra/flink/Dockerfile) instead of shading ~145 MB into the job jar. -->
+            <dependency>
+                <groupId>org.apache.iceberg</groupId>
+                <artifactId>iceberg-flink-runtime-1.20</artifactId>
+                <version>${iceberg.version}</version>
+                <scope>provided</scope>
             </dependency>
             <dependency>
-                <groupId>org.apache.httpcomponents.client5</groupId>
-                <artifactId>httpclient5</artifactId>
-                <version>5.4.4</version>
+                <groupId>org.apache.iceberg</groupId>
+                <artifactId>iceberg-aws-bundle</artifactId>
+                <version>${iceberg.version}</version>
+                <scope>provided</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.hadoop</groupId>
+                <artifactId>hadoop-client-api</artifactId>
+                <version>${hadoop.version}</version>
+                <scope>provided</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.hadoop</groupId>
+                <artifactId>hadoop-client-runtime</artifactId>
+                <version>${hadoop.version}</version>
+                <scope>provided</scope>
             </dependency>
 
             <!-- XGBoost Java binding: same version as the Python xgboost that trains the model (older bindings
@@ -125,6 +152,14 @@
                 <groupId>ml.dmlc</groupId>
                 <artifactId>xgboost4j_2.12</artifactId>
                 <version>3.2.0</version>
+                <exclusions>
+                    <!-- Kryo 5 shares its packages with Flink's Kryo 2.24; Flink loads com.esotericsoftware.kryo
+                         parent-first anyway, so this copy only breaks Kryo serialization in MiniCluster tests -->
+                    <exclusion>
+                        <groupId>com.esotericsoftware</groupId>
+                        <artifactId>kryo</artifactId>
+                    </exclusion>
+                </exclusions>
             </dependency>
 
             <!-- Redis client: account profiles for the ML features (RedisFeatureStore) -->
@@ -132,13 +167,6 @@
                 <groupId>redis.clients</groupId>
                 <artifactId>jedis</artifactId>
                 <version>5.2.0</version>
-            </dependency>
-
-            <!-- MinIO client -->
-            <dependency>
-                <groupId>io.minio</groupId>
-                <artifactId>minio</artifactId>
-                <version>8.5.10</version>
             </dependency>
 
             <!-- JSON Schema validation (DLQ routing) -->
@@ -204,6 +232,11 @@
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-surefire-plugin</artifactId>
                     <version>3.2.5</version>
+                    <configuration>
+                        <!-- Run on JDK 17 like the Flink image (Hadoop, pulled in by Iceberg, fails on JDK 23+).
+                             Same opens as Flink's env.java.opts.all, for Kryo on the MiniCluster. -->
+                        <argLine>--add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.nio=ALL-UNNAMED --add-opens=java.base/java.util=ALL-UNNAMED --add-opens=java.base/java.time=ALL-UNNAMED --add-opens=java.base/java.io=ALL-UNNAMED</argLine>
+                    </configuration>
                 </plugin>
             </plugins>
         </pluginManagement>

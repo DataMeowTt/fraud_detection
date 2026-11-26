@@ -11,7 +11,7 @@ import java.io.Serializable;
 import java.util.Arrays;
 
 /**
- * Scores feature vectors with the XGBoost model from MinIO and turns a score into a decision:
+ * Scores feature vectors with the XGBoost model from S3 (s3://$S3_BUCKET/$MODEL_KEY) and turns a score into a decision:
  * <pre>
  *   score >= blockThreshold                 -> BLOCK
  *   blockThreshold - alertMargin <= score   -> ALERT    (just under the threshold)
@@ -30,14 +30,14 @@ public class FraudScorer implements Serializable {
     private transient Booster booster;
 
     public void open() throws Exception {
-        String endpoint  = System.getenv().getOrDefault("MINIO_ENDPOINT",   "http://minio:9000");
-        String accessKey = System.getenv().getOrDefault("MINIO_ACCESS_KEY", "minioadmin");
-        String secretKey = System.getenv().getOrDefault("MINIO_SECRET_KEY", "minioadmin123");
-        String bucket    = System.getenv().getOrDefault("MINIO_BUCKET",     "ml-models");
-        String modelKey  = System.getenv().getOrDefault("MINIO_MODEL_KEY",  "model_detection.json");
-        int nthread      = Integer.parseInt(System.getenv().getOrDefault("ML_SCORER_NTHREAD", "2"));
+        String bucket   = System.getenv("S3_BUCKET");
+        String modelKey = System.getenv().getOrDefault("MODEL_KEY", "models/model_detection.json");
+        int nthread     = Integer.parseInt(System.getenv().getOrDefault("ML_SCORER_NTHREAD", "2"));
+        if (bucket == null) {
+            throw new IllegalStateException("S3_BUCKET is not set (see /etc/fraud/instance.env)");
+        }
 
-        open(ModelLoader.load(endpoint, accessKey, secretKey, bucket, modelKey),
+        open(ModelLoader.load(bucket, modelKey),
              System.getenv("ML_BLOCK_THRESHOLD"), System.getenv("ML_ALERT_MARGIN"));
         booster.setParam("nthread", nthread);
     }

@@ -4,8 +4,11 @@ import com.frauddetection.aggregator.pipeline.DecisionMerger;
 import com.frauddetection.aggregator.pipeline.KeyFanOut;
 import com.frauddetection.aggregator.pipeline.KeyedStage;
 import com.frauddetection.aggregator.pipeline.PartialResult;
-import com.frauddetection.aggregator.sink.ClickHouseSink;
-import com.frauddetection.aggregator.sink.DlqClickHouseSink;
+import com.frauddetection.aggregator.sink.FraudAlertSink;
+import com.frauddetection.aggregator.sink.IcebergRows;
+import com.frauddetection.aggregator.sink.IcebergSink;
+import com.frauddetection.aggregator.sink.RawTransaction;
+import com.frauddetection.common.model.DecisionStatus;
 import com.frauddetection.common.model.DlqRecord;
 import com.frauddetection.common.model.FraudDecision;
 import com.frauddetection.common.model.FraudRule;
@@ -16,6 +19,7 @@ import com.frauddetection.common.serialization.TransactionDeserializer;
 import com.frauddetection.common.util.EitherSplitFunction;
 import com.frauddetection.rules.state.RuleStateDescriptor;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
+import org.apache.flink.core.execution.CheckpointingMode;
 import org.apache.flink.connector.base.DeliveryGuarantee;
 import org.apache.flink.connector.kafka.sink.KafkaRecordSerializationSchema;
 import org.apache.flink.connector.kafka.sink.KafkaSink;
@@ -25,6 +29,7 @@ import org.apache.flink.streaming.api.datastream.BroadcastStream;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.datastream.SingleOutputStreamOperator;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
+import org.apache.flink.table.data.RowData;
 import org.apache.flink.types.Either;
 import org.apache.flink.util.OutputTag;
 
@@ -36,14 +41,17 @@ public class DecisionAggregatorJob {
     private static final String KAFKA_BROKERS  = System.getenv().getOrDefault(
             "KAFKA_BOOTSTRAP_SERVERS", "localhost:29092");
     private static final String CONSUMER_GROUP = "decision-aggregator";
+    // EXACTLY_ONCE (default): no duplicate rows in Iceberg after a restart; AT_LEAST_ONCE skips barrier alignment
+    private static final CheckpointingMode CHECKPOINT_MODE = CheckpointingMode.valueOf(
+            System.getenv().getOrDefault("CHECKPOINT_MODE", "EXACTLY_ONCE"));
+    private static final int WRITE_PARALLELISM = 2;
 
     public static void main(String[] args) throws Exception {
 
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(6);  // = transactions partitions
         env.enableCheckpointing(60_000);
-        env.getCheckpointConfig().setCheckpointingConsistencyMode(
-                org.apache.flink.core.execution.CheckpointingMode.AT_LEAST_ONCE);
+        env.getCheckpointConfig().setCheckpointingConsistencyMode(CHECKPOINT_MODE);
 
         KafkaSource<Either<Transaction, DlqRecord>> txSource = KafkaSource.<Either<Transaction, DlqRecord>>builder()
                 .setBootstrapServers(KAFKA_BROKERS)
@@ -95,26 +103,46 @@ public class DecisionAggregatorJob {
                 .keyBy(part -> part.txId)
                 .process(new DecisionMerger()).name("decision-merger");
 
-        // warmup traffic exercises the whole pipeline but stays out of ClickHouse (dashboard, Grafana, eval)
+        // warmup traffic exercises the whole pipeline but stays out of the tables (dashboard, Grafana, eval)
         DataStream<FraudDecision> recorded = decisions.filter(d -> !d.warmup).name("drop-warmup");
-        recorded.sinkTo(new ClickHouseSink()).name("clickhouse-sink");
+        IcebergSink decisionTable = IcebergSink.glue("decision_transactions", WRITE_PARALLELISM);
+        decisionTable.append(decisionTable.rows(recorded, IcebergRows::decision, "decision-rows"),
+                "decision-iceberg-sink");
         // the feature vector + score of every ML-scored tx (Rules / CEP decided ones never get features)
-        recorded.filter(d -> d.features != null).name("ml-scored")
-                .sinkTo(ClickHouseSink.enriched()).name("enriched-clickhouse-sink");
+        IcebergSink enrichedTable = IcebergSink.glue("enriched_transactions", WRITE_PARALLELISM);
+        enrichedTable.append(enrichedTable.rows(recorded.filter(d -> d.features != null).name("ml-scored"),
+                IcebergRows::enriched, "enriched-rows"), "enriched-iceberg-sink");
+        // ALERT / BLOCK, seconds before they are committed to Iceberg
+        recorded.filter(d -> d.status != DecisionStatus.APPROVED).name("alerts")
+                .sinkTo(FraudAlertSink.create(KAFKA_BROKERS)).name("fraud-alerts-sink");
 
-        // DLQ records go to Kafka (source of truth for services/dlq-tool replay) and to ClickHouse (DLQ dashboard)
+        // DLQ records go to Kafka (source of truth for services/dlq-tool replay) and to Iceberg (DLQ dashboard)
         DataStream<DlqRecord> txDlq = transactionsRaw.getSideOutput(txDlqTag)
                 .union(partials.getSideOutput(KeyedStage.PROCESSING_DLQ));
         txDlq.sinkTo(dlqSink("transactions-dlq")).name("transactions-dlq-sink");
-        txDlq.sinkTo(new DlqClickHouseSink("transactions-dlq")).name("transactions-dlq-clickhouse-sink");
 
         DataStream<DlqRecord> ruleDlq = rulesRaw.getSideOutput(ruleDlqTag);
         ruleDlq.sinkTo(dlqSink("rules-updates-dlq"))
                 .setParallelism(1)
                 .name("rules-updates-dlq-sink");
-        ruleDlq.sinkTo(new DlqClickHouseSink("rules-updates-dlq"))
-                .setParallelism(1)
-                .name("rules-updates-dlq-clickhouse-sink");
+
+        IcebergSink dlqTable = IcebergSink.glue("dlq_records", 1);
+        DataStream<RowData> dlqRows = dlqTable.rows(txDlq, r -> IcebergRows.dlq("transactions-dlq", r), "tx-dlq-rows")
+                .union(dlqTable.rows(ruleDlq, r -> IcebergRows.dlq("rules-updates-dlq", r), "rules-dlq-rows"));
+        dlqTable.append(dlqRows, "dlq-iceberg-sink");
+
+        // ground truth: the labelled copy of every tx, straight into Iceberg; NOT connected to the detection above
+        KafkaSource<RawTransaction> rawSource = KafkaSource.<RawTransaction>builder()
+                .setBootstrapServers(KAFKA_BROKERS)
+                .setTopics("raw-transactions")
+                .setGroupId(CONSUMER_GROUP + "-raw")
+                .setStartingOffsets(OffsetsInitializer.earliest())
+                .setValueOnlyDeserializer(new RawTransaction.Deserializer())
+                .build();
+        IcebergSink rawTable = IcebergSink.glue("raw_transactions", WRITE_PARALLELISM);
+        rawTable.append(rawTable.rows(
+                env.fromSource(rawSource, WatermarkStrategy.noWatermarks(), "kafka-raw-transactions"),
+                IcebergRows::raw, "raw-rows"), "raw-iceberg-sink");
 
         env.execute("DecisionAggregatorJob");
     }
