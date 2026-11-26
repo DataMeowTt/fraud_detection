@@ -126,9 +126,10 @@ variable "batch_ttl_hours" {
   description = "Safety TTL of the scheduled batch-node (it normally powers off when the DAG ends)"
 }
 
-# CI/CD (github.tf): the repository whose main branch may deploy
+# CI/CD (github.tf): the repository whose main branch may deploy, as GitHub writes it in the OIDC "sub" claim:
+# owner@<owner id>/name@<repository id> (the ids don't change on a rename; seen in CloudTrail AssumeRoleWithWebIdentity)
 variable "github_repo" {
   type        = string
-  default     = "DataMeowTt/fraud_detection"
-  description = "owner/name of the GitHub repository allowed to assume the CI/CD role (main branch only)"
+  default     = "DataMeowTt@169423503/fraud_detection@1302444710"
+  description = "Repository allowed to assume the CI/CD role (main branch only), as in the OIDC sub claim"
 }
