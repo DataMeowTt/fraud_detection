@@ -5,14 +5,15 @@ ACCOUNT_ID = re.compile(r"^(bl_)?acc(?:\d*_)?(\d+)$", re.IGNORECASE)
 
 
 def normalize_account_ids(payload: dict, schema: dict) -> dict:
-    for field in ("source_account_id", "target_account_id"):
-        value = payload.get(field)
+    for parent, field in (("source_account", "source_account_id"), ("target_account", "target_account_id")):
+        account = payload.get(parent)
+        value = account.get(field) if isinstance(account, dict) else None
         if not isinstance(value, str):
             continue
         match = ACCOUNT_ID.match(value.strip())
         if match:
             prefix = "BL_" if match.group(1) else ""
-            payload[field] = f"{prefix}ACC_{int(match.group(2)):05d}"
+            account[field] = f"{prefix}ACC_{int(match.group(2)):05d}"
     return payload
 
 
@@ -24,12 +25,12 @@ def round_amount(payload: dict, schema: dict) -> dict:
         except ValueError:
             return payload
     if isinstance(amount, (int, float)) and not isinstance(amount, bool):
-        payload["amount"] = float(round(amount))
+        payload["amount"] = int(round(amount))
     return payload
 
 
 def normalize_timestamp(payload: dict, schema: dict) -> dict:
-    value = payload.get("simulation_timestamp")
+    value = payload.get("event_timestamp")
     if not isinstance(value, str):
         return payload
     try:
@@ -39,7 +40,7 @@ def normalize_timestamp(payload: dict, schema: dict) -> dict:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     parsed = parsed.astimezone(timezone.utc)
-    payload["simulation_timestamp"] = parsed.strftime("%Y-%m-%dT%H:%M:%S.") + f"{parsed.microsecond // 1000:03d}Z"
+    payload["event_timestamp"] = parsed.strftime("%Y-%m-%dT%H:%M:%S.") + f"{parsed.microsecond // 1000:03d}Z"
     return payload
 
 

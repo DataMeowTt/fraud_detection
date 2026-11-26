@@ -1,0 +1,20 @@
+# Runs against the real-time stack (real-time/infra), which must already be up:
+# it joins that stack's network to reach Kafka, ClickHouse and Flink by container name.
+name: transaction-generator
+
+services:
+  transaction-generator:
+    build: .
+    container_name: transaction-generator
+    # live TPS changes: `docker attach` and type a value, or write it to /tmp/tps_control via docker exec
+    stdin_open: true
+    tty: true
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka-1:19092,kafka-2:19092,kafka-3:19092
+      CLICKHOUSE_HOST: clickhouse
+      FLINK_URL: http://jobmanager:8081
+
+networks:
+  default:
+    name: infra_default
+    external: true

@@ -9,81 +9,114 @@ import java.io.Serializable;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class Transaction implements Serializable {
 
+    // Kafka header set by the generator on warmup traffic: decided as usual, never written to ClickHouse
+    public static final String WARMUP_HEADER = "x-warmup";
+
     @JsonProperty("tx_id")
     public String txId;
 
-    @JsonProperty("simulation_timestamp")
-    public String simulationTimestamp;
+    @JsonProperty("event_timestamp")
+    public String eventTimestamp;
 
     @JsonProperty("produced_at")
     public String producedAt;
 
-    @JsonProperty("source_account_id")
-    public String sourceAccountId;
-
-    @JsonProperty("target_account_id")
-    public String targetAccountId;
-
     @JsonProperty("amount")
     public long amount;
+
+    @JsonProperty("txn_type")
+    public String txnType;
 
     @JsonProperty("channel")
     public String channel;
 
-    @JsonProperty("payment_method")
-    public String paymentMethod;
+    @JsonProperty("source_account")
+    public SourceAccount sourceAccount;
 
-    @JsonProperty("location")
-    public Location location;
+    @JsonProperty("counterparty_type")
+    public String counterpartyType;
 
-    @JsonProperty("device")
-    public Device device;
+    @JsonProperty("target_account")
+    public TargetAccount targetAccount;
 
-    @JsonProperty("behavioral_raw")
-    public BehavioralRaw behavioralRaw;
+    @JsonProperty("is_new_device")
+    public boolean isNewDevice;
+
+    @JsonProperty("is_jailbroken")
+    public boolean isJailbroken;
+
+    @JsonProperty("gps_lat")
+    public double gpsLat;
+
+    @JsonProperty("gps_lon")
+    public double gpsLon;
+
+    @JsonProperty("ip_prefix")
+    public String ipPrefix;
+
+    @JsonProperty("behavior")
+    public Behavior behavior;
 
     // from the Kafka x-dlq-attempt header, not the payload; carried so a processing-stage DLQ record keeps it
     @JsonIgnore
     public int replayAttempt;
 
+    // from the Kafka x-warmup header, not the payload
+    @JsonIgnore
+    public boolean warmup;
+
+    // the Kafka record timestamp, not the payload: the broker's append time (the topic uses LogAppendTime)
+    @JsonIgnore
+    public String kafkaAt;
+
     public Transaction() {}
 
-    public static class Location implements Serializable {
-
-        @JsonProperty("lat")
-        public double lat;
-
-        @JsonProperty("lon")
-        public double lon;
-
-        @JsonProperty("ip_address")
-        public String ipAddress;
-
-        public Location() {}
+    @JsonIgnore
+    public String sourceAccountId() {
+        return sourceAccount == null ? null : sourceAccount.sourceAccountId;
     }
 
-    public static class Device implements Serializable {
-
-        @JsonProperty("device_id")
-        public String deviceId;
-
-        @JsonProperty("os_version")
-        public String osVersion;
-
-        @JsonProperty("is_rooted_jailbroken")
-        public boolean isRootedJailbroken;
-
-        public Device() {}
+    @JsonIgnore
+    public String targetAccountId() {
+        return targetAccount == null ? null : targetAccount.targetAccountId;
     }
 
-    public static class BehavioralRaw implements Serializable {
+    public static class SourceAccount implements Serializable {
 
-        @JsonProperty("pin_retry_count")
-        public int pinRetryCount;
+        @JsonProperty("source_account_id")
+        public String sourceAccountId;
 
-        @JsonProperty("session_duration_sec")
-        public double sessionDurationSec;
+        @JsonProperty("card_type")
+        public String cardType;
 
-        public BehavioralRaw() {}
+        public SourceAccount() {}
+    }
+
+    public static class TargetAccount implements Serializable {
+
+        @JsonProperty("target_account_id")
+        public String targetAccountId;
+
+        @JsonProperty("merchant_id")
+        public String merchantId;
+
+        @JsonProperty("mcc")
+        public String mcc;
+
+        public TargetAccount() {}
+    }
+
+    public static class Behavior implements Serializable {
+
+        @JsonProperty("session_duration")
+        public double sessionDuration;
+
+        @JsonProperty("failed_login_count")
+        public int failedLoginCount;
+
+        @JsonProperty("failed_pin_count")
+        public int failedPinCount;
+
+        public Behavior() {}
     }
 }

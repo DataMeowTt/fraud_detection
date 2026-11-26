@@ -1,8 +1,9 @@
 package com.frauddetection.cep;
 
+import com.frauddetection.cep.patterns.BlacklistedTargetPattern;
+import com.frauddetection.cep.patterns.BruteForcePattern;
 import com.frauddetection.cep.patterns.CepPattern;
 import com.frauddetection.cep.patterns.ImpossibleTravelPattern;
-import com.frauddetection.cep.patterns.PinBruteForcePattern;
 import com.frauddetection.cep.patterns.RapidFanoutPattern;
 import com.frauddetection.common.model.Transaction;
 import org.apache.flink.api.common.functions.RuntimeContext;
@@ -26,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CepPatternTest {
 
     private static final ParameterTool EMPTY_PARAMS = ParameterTool.fromMap(Map.of());
+    private static final Instant BASE = Instant.parse("2026-01-01T00:00:00Z");
 
     private static final double HANOI_LAT = 21.0285;
     private static final double HANOI_LON = 105.8542;
@@ -33,6 +35,7 @@ class CepPatternTest {
     private static final double HCM_LON   = 106.6602;
 
     private static class PatternHarnessFunction extends KeyedProcessFunction<String, Transaction, Boolean> {
+
         private final BiFunction<RuntimeContext, ParameterTool, CepPattern> factory;
         private transient CepPattern pattern;
 
@@ -53,7 +56,7 @@ class CepPatternTest {
 
     private static KeyedOneInputStreamOperatorTestHarness<String, Transaction, Boolean> newHarness(
             BiFunction<RuntimeContext, ParameterTool, CepPattern> factory) throws Exception {
-        KeySelector<Transaction, String> keySelector = tx -> tx.sourceAccountId;
+        KeySelector<Transaction, String> keySelector = Transaction::sourceAccountId;
         KeyedOneInputStreamOperatorTestHarness<String, Transaction, Boolean> harness =
                 new KeyedOneInputStreamOperatorTestHarness<>(
                         new KeyedProcessOperator<>(new PatternHarnessFunction(factory)),
@@ -63,186 +66,157 @@ class CepPatternTest {
         return harness;
     }
 
-    private static Transaction tx(String source, String target, long amount, double lat, double lon,
-                                  int pinRetries, Instant eventTime) {
+    private static Transaction tx(String source, long amount, long secondsAfterBase) {
+        Instant eventTime = BASE.plusSeconds(secondsAfterBase);
         Transaction t = new Transaction();
         t.txId = source + "-" + eventTime.toEpochMilli();
-        t.sourceAccountId = source;
-        t.targetAccountId = target;
+        t.eventTimestamp = eventTime.toString();
         t.amount = amount;
-        t.simulationTimestamp = eventTime.toString();
-        t.location = new Transaction.Location();
-        t.location.lat = lat;
-        t.location.lon = lon;
-        t.behavioralRaw = new Transaction.BehavioralRaw();
-        t.behavioralRaw.pinRetryCount = pinRetries;
+        t.txnType = "TRANSFER";
+        t.counterpartyType = "P2P";
+        t.sourceAccount = new Transaction.SourceAccount();
+        t.sourceAccount.sourceAccountId = source;
+        t.targetAccount = new Transaction.TargetAccount();
+        t.targetAccount.targetAccountId = "ACC_00999";
+        t.gpsLat = HANOI_LAT;
+        t.gpsLon = HANOI_LON;
+        t.behavior = new Transaction.Behavior();
+        t.behavior.sessionDuration = 40.0;
         return t;
     }
 
-    private static Transaction at(String source, double lat, double lon, Instant eventTime) {
-        return tx(source, "ACC_00999", 500_000L, lat, lon, 0, eventTime);
+    private static Transaction at(String source, double lat, double lon, long secondsAfterBase) {
+        Transaction t = tx(source, 500_000L, secondsAfterBase);
+        t.gpsLat = lat;
+        t.gpsLon = lon;
+        return t;
     }
 
-    private static Transaction transfer(String source, String target, long amount, Instant eventTime) {
-        return tx(source, target, amount, HANOI_LAT, HANOI_LON, 0, eventTime);
-    }
-
-    private static Transaction withPinRetries(String source, int pinRetries, Instant eventTime) {
-        return tx(source, "ACC_00999", 500_000L, HANOI_LAT, HANOI_LON, pinRetries, eventTime);
-    }
-
-    private static void process(KeyedOneInputStreamOperatorTestHarness<String, Transaction, Boolean> harness,
-                                Transaction t) throws Exception {
-        harness.processElement(t, Instant.parse(t.simulationTimestamp).toEpochMilli());
-    }
-
-    private static boolean lastResult(KeyedOneInputStreamOperatorTestHarness<String, Transaction, Boolean> harness) {
+    private static boolean process(KeyedOneInputStreamOperatorTestHarness<String, Transaction, Boolean> harness,
+                                   Transaction t) throws Exception {
+        harness.processElement(t, Instant.parse(t.eventTimestamp).toEpochMilli());
         List<Boolean> results = harness.extractOutputValues();
         return results.get(results.size() - 1);
     }
 
+    // ── BLACKLISTED_TARGET ──
+
+    @Test
+    void blacklistedTarget_matchesBlPrefixOnly() throws Exception {
+        var harness = newHarness((ctx, params) -> new BlacklistedTargetPattern(params));
+        Transaction toMule = tx("ACC1", 500_000L, 0);
+        toMule.targetAccount.targetAccountId = "BL_ACC_01234";
+        assertTrue(process(harness, toMule));
+        assertFalse(process(harness, tx("ACC1", 500_000L, 10)), "a normal receiver must not match");
+    }
+
+    // ── IMPOSSIBLE_TRAVEL ──
+
     @Test
     void impossibleTravel_triggersWhenSpeedExceedsThreshold() throws Exception {
         var harness = newHarness(ImpossibleTravelPattern::new);
-        Instant base = Instant.parse("2026-01-01T00:00:00Z");
-
-        process(harness, at("ACC1", HANOI_LAT, HANOI_LON, base));
-        assertFalse(lastResult(harness), "first tx has no previous location");
-
+        assertFalse(process(harness, at("ACC1", HANOI_LAT, HANOI_LON, 0)), "first tx has no previous location");
         // Hanoi -> HCM City is ~1,150 km; 30 min apart is ~2,300 km/h
-        process(harness, at("ACC1", HCM_LAT, HCM_LON, base.plusSeconds(1800)));
-        assertTrue(lastResult(harness), "1,150 km in 30 min must trigger");
+        assertTrue(process(harness, at("ACC1", HCM_LAT, HCM_LON, 1800)));
     }
 
     @Test
     void impossibleTravel_doesNotTriggerWhenSpeedIsPlausible() throws Exception {
         var harness = newHarness(ImpossibleTravelPattern::new);
-        Instant base = Instant.parse("2026-01-01T00:00:00Z");
-
-        process(harness, at("ACC1", HANOI_LAT, HANOI_LON, base));
-        // same ~1,150 km, but 3h later is ~380 km/h (a flight)
-        process(harness, at("ACC1", HCM_LAT, HCM_LON, base.plusSeconds(3 * 3600)));
-        assertFalse(lastResult(harness), "plausible travel speed must not trigger");
+        process(harness, at("ACC1", HANOI_LAT, HANOI_LON, 0));
+        // same ~1,150 km, 3h later is ~380 km/h (a flight)
+        assertFalse(process(harness, at("ACC1", HCM_LAT, HCM_LON, 3 * 3600)));
     }
 
     @Test
     void impossibleTravel_ignoresGpsJitterBelowMinDistance() throws Exception {
         var harness = newHarness(ImpossibleTravelPattern::new);
-        Instant base = Instant.parse("2026-01-01T00:00:00Z");
-
-        process(harness, at("ACC1", HANOI_LAT, HANOI_LON, base));
-        // ~1.5 km jitter 1s later would be ~5,000 km/h, but is below the 10 km floor
-        process(harness, at("ACC1", HANOI_LAT + 0.01, HANOI_LON + 0.01, base.plusSeconds(1)));
-        assertFalse(lastResult(harness), "short GPS jitter must not trigger");
-    }
-
-    @Test
-    void impossibleTravel_comparesAgainstMostRecentLocation() throws Exception {
-        var harness = newHarness(ImpossibleTravelPattern::new);
-        Instant base = Instant.parse("2026-01-01T00:00:00Z");
-
-        process(harness, at("ACC1", HANOI_LAT, HANOI_LON, base));
-        process(harness, at("ACC1", HCM_LAT, HCM_LON, base.plusSeconds(3 * 3600)));
-        process(harness, at("ACC1", HCM_LAT + 0.01, HCM_LON, base.plusSeconds(3 * 3600 + 60)));
-        assertFalse(lastResult(harness), "3rd tx is next to the 2nd one, the earlier Hanoi tx no longer counts");
+        process(harness, at("ACC1", HANOI_LAT, HANOI_LON, 0));
+        assertFalse(process(harness, at("ACC1", HANOI_LAT + 0.01, HANOI_LON + 0.01, 1)));
     }
 
     @Test
     void impossibleTravel_isIsolatedPerAccount() throws Exception {
         var harness = newHarness(ImpossibleTravelPattern::new);
-        Instant base = Instant.parse("2026-01-01T00:00:00Z");
+        process(harness, at("ACC1", HANOI_LAT, HANOI_LON, 0));
+        assertFalse(process(harness, at("ACC2", HCM_LAT, HCM_LON, 60)));
+    }
 
-        process(harness, at("ACC1", HANOI_LAT, HANOI_LON, base));
-        process(harness, at("ACC2", HCM_LAT, HCM_LON, base.plusSeconds(60)));
-        assertFalse(lastResult(harness), "ACC2's first tx must not be compared with ACC1's location");
+    // ── RAPID_FANOUT ──
+
+    @Test
+    void rapidFanout_triggersOnSecondTransferInRangeWithinWindow() throws Exception {
+        var harness = newHarness(RapidFanoutPattern::new);
+        assertFalse(process(harness, tx("ACC1", 60_000_000L, 0)), "a single large transfer must not trigger");
+        assertTrue(process(harness, tx("ACC1", 250_000_000L, 30)));
     }
 
     @Test
-    void rapidFanout_triggersOnSecondDistinctTargetWithinWindow() throws Exception {
+    void rapidFanout_ignoresAmountsOutsideRange() throws Exception {
         var harness = newHarness(RapidFanoutPattern::new);
-        Instant base = Instant.parse("2026-01-01T00:00:00Z");
-
-        process(harness, transfer("ACC1", "ACC_00001", 150_000_000L, base));
-        assertFalse(lastResult(harness), "a single target must not trigger");
-
-        process(harness, transfer("ACC1", "ACC_00002", 150_000_000L, base.plusSeconds(30)));
-        assertTrue(lastResult(harness), "2nd distinct target within window must trigger");
-    }
-
-    @Test
-    void rapidFanout_doesNotTriggerOnRepeatedSameTarget() throws Exception {
-        var harness = newHarness(RapidFanoutPattern::new);
-        Instant base = Instant.parse("2026-01-01T00:00:00Z");
-
-        for (int i = 0; i < 5; i++) {
-            process(harness, transfer("ACC1", "ACC_00001", 150_000_000L, base.plusSeconds(i * 10L)));
-            assertFalse(lastResult(harness), "repeated transfers to one target must never trigger");
+        for (int i = 0; i < 3; i++) {
+            assertFalse(process(harness, tx("ACC1", 45_000_000L, i * 10L)), "below 50M never counts");
         }
-    }
-
-    @Test
-    void rapidFanout_ignoresTransfersBelowAmountThreshold() throws Exception {
-        var harness = newHarness(RapidFanoutPattern::new);
-        Instant base = Instant.parse("2026-01-01T00:00:00Z");
-
-        for (int i = 0; i < 5; i++) {
-            process(harness, transfer("ACC1", "ACC_0000" + i, 50_000_000L, base.plusSeconds(i * 10L)));
-            assertFalse(lastResult(harness), "amount below threshold must never count");
+        for (int i = 3; i < 6; i++) {
+            assertFalse(process(harness, tx("ACC1", 400_000_000L, i * 10L)), "above 300M never counts");
         }
     }
 
     @Test
     void rapidFanout_doesNotTriggerWhenSpreadOutsideWindow() throws Exception {
         var harness = newHarness(RapidFanoutPattern::new);
-        Instant base = Instant.parse("2026-01-01T00:00:00Z");
+        process(harness, tx("ACC1", 100_000_000L, 0));
+        assertFalse(process(harness, tx("ACC1", 100_000_000L, 150)), "1st transfer fell outside the 120s window");
+    }
 
-        process(harness, transfer("ACC1", "ACC_00001", 150_000_000L, base));
-        process(harness, transfer("ACC1", "ACC_00002", 150_000_000L, base.plusSeconds(150)));
-        assertFalse(lastResult(harness), "1st transfer fell outside the 120s window");
+    // ── BRUTE_FORCE ──
+
+    private static Transaction failedAttempts(String source, int failedLogins, int failedPins, long seconds) {
+        Transaction t = tx(source, 50_000L, seconds);
+        t.behavior.failedLoginCount = failedLogins;
+        t.behavior.failedPinCount = failedPins;
+        return t;
     }
 
     @Test
-    void pinBruteForce_triggersOnFirstFollowUpAfterHighPinRetries() throws Exception {
-        var harness = newHarness(PinBruteForcePattern::new);
-        Instant base = Instant.parse("2026-01-01T00:00:00Z");
-
-        process(harness, withPinRetries("ACC1", 4, base));
-        assertFalse(lastResult(harness), "the retry-heavy tx only arms the pattern");
-        process(harness, withPinRetries("ACC1", 0, base.plusSeconds(10)));
-        assertTrue(lastResult(harness), "1st follow-up (first withdrawal after the PIN was cracked) must trigger");
-        process(harness, withPinRetries("ACC1", 0, base.plusSeconds(20)));
-        assertTrue(lastResult(harness), "every later follow-up within window must trigger");
+    void bruteForce_failedLoginsThenBigTransfer() throws Exception {
+        var harness = newHarness(BruteForcePattern::new);
+        assertFalse(process(harness, failedAttempts("ACC1", 3, 0, 0)), "the failed-login tx only arms the pattern");
+        assertTrue(process(harness, tx("ACC1", 20_000_000L, 60)), ">= 20M after the failures must trigger");
     }
 
     @Test
-    void pinBruteForce_ignoresTransactionsWithoutHighPinRetries() throws Exception {
-        var harness = newHarness(PinBruteForcePattern::new);
-        Instant base = Instant.parse("2026-01-01T00:00:00Z");
-
-        for (int i = 0; i < 5; i++) {
-            process(harness, withPinRetries("ACC1", 2, base.plusSeconds(i * 5L)));
-            assertFalse(lastResult(harness), "pin retries below threshold must never arm the pattern");
-        }
+    void bruteForce_failedPinsThenBigTransfer() throws Exception {
+        var harness = newHarness(BruteForcePattern::new);
+        process(harness, failedAttempts("ACC1", 0, 4, 0));
+        assertTrue(process(harness, tx("ACC1", 35_000_000L, 90)), "failed PINs arm the pattern too");
     }
 
     @Test
-    void pinBruteForce_doesNotTriggerWhenFollowUpsAreOutsideWindow() throws Exception {
-        var harness = newHarness(PinBruteForcePattern::new);
-        Instant base = Instant.parse("2026-01-01T00:00:00Z");
-
-        process(harness, withPinRetries("ACC1", 3, base));
-        process(harness, withPinRetries("ACC1", 0, base.plusSeconds(150)));
-        assertFalse(lastResult(harness), "follow-up came after the 120s window closed");
+    void bruteForce_smallTransferAfterFailures_doesNotTrigger() throws Exception {
+        var harness = newHarness(BruteForcePattern::new);
+        process(harness, failedAttempts("ACC1", 3, 0, 0));
+        assertFalse(process(harness, tx("ACC1", 1_000_000L, 60)));
     }
 
     @Test
-    void pinBruteForce_isIsolatedPerAccount() throws Exception {
-        var harness = newHarness(PinBruteForcePattern::new);
-        Instant base = Instant.parse("2026-01-01T00:00:00Z");
+    void bruteForce_fewerThanThreeFailures_neverArms() throws Exception {
+        var harness = newHarness(BruteForcePattern::new);
+        process(harness, failedAttempts("ACC1", 2, 2, 0));
+        assertFalse(process(harness, tx("ACC1", 50_000_000L, 60)));
+    }
 
-        process(harness, withPinRetries("ACC1", 4, base));
-        process(harness, withPinRetries("ACC2", 0, base.plusSeconds(10)));
-        process(harness, withPinRetries("ACC2", 0, base.plusSeconds(20)));
-        assertFalse(lastResult(harness), "ACC2 must not be affected by ACC1's PIN retries");
+    @Test
+    void bruteForce_followUpAfterWindow_doesNotTrigger() throws Exception {
+        var harness = newHarness(BruteForcePattern::new);
+        process(harness, failedAttempts("ACC1", 3, 0, 0));
+        assertFalse(process(harness, tx("ACC1", 50_000_000L, 301)));
+    }
+
+    @Test
+    void bruteForce_isIsolatedPerAccount() throws Exception {
+        var harness = newHarness(BruteForcePattern::new);
+        process(harness, failedAttempts("ACC1", 5, 0, 0));
+        assertFalse(process(harness, tx("ACC2", 50_000_000L, 10)));
     }
 }

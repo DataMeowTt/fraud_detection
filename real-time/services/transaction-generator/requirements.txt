@@ -1,4 +1,0 @@
-confluent-kafka
-clickhouse-connect
-orjson
-fastjsonschema

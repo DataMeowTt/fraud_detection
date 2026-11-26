@@ -4,23 +4,27 @@
   "type": "object",
   "required": [
     "tx_id",
-    "simulation_timestamp",
+    "event_timestamp",
     "produced_at",
-    "source_account_id",
-    "target_account_id",
     "amount",
+    "txn_type",
     "channel",
-    "payment_method",
-    "location",
-    "device",
-    "behavioral_raw"
+    "source_account",
+    "counterparty_type",
+    "target_account",
+    "is_new_device",
+    "is_jailbroken",
+    "gps_lat",
+    "gps_lon",
+    "ip_prefix",
+    "behavior"
   ],
   "properties": {
     "tx_id": {
       "type": "string",
       "pattern": "^tx_[0-9a-f]{32}$"
     },
-    "simulation_timestamp": {
+    "event_timestamp": {
       "type": "string",
       "format": "date-time",
       "description": "Simulated event time (UTC ISO-8601, millisecond precision, Z suffix)"
@@ -30,55 +34,57 @@
       "format": "date-time",
       "description": "Wall-clock time right before the message was produced to Kafka (UTC ISO-8601, microsecond precision, Z suffix)"
     },
-    "source_account_id": {
-      "type": "string",
-      "pattern": "^(BL_)?ACC_[0-9]{5}$"
-    },
-    "target_account_id": {
-      "type": "string",
-      "pattern": "^(BL_)?ACC_[0-9]{5}$"
-    },
     "amount": {
-      "type": "number",
+      "type": "integer",
+      "minimum": 0,
       "description": "Transaction amount in VND"
+    },
+    "txn_type": {
+      "type": "string",
+      "enum": ["TRANSFER", "PAYMENT", "WITHDRAWAL", "TOPUP", "BILL_PAY"]
     },
     "channel": {
       "type": "string",
-      "enum": ["MOBILE_BANKING", "ATM", "POS", "ONLINE_BANKING", "QR_CODE"]
+      "enum": ["MOBILE", "IB", "ATM", "POS", "QR"]
     },
-    "payment_method": {
+    "source_account": {
+      "type": "object",
+      "required": ["source_account_id", "card_type"],
+      "properties": {
+        "source_account_id": { "type": "string", "pattern": "^ACC_[0-9]{5}$" },
+        "card_type": { "type": "string", "enum": ["Debit", "Credit"] }
+      },
+      "additionalProperties": false
+    },
+    "counterparty_type": {
       "type": "string",
-      "enum": ["NAPAS_247", "INTERNAL_TRANSFER", "VISA", "MASTERCARD", "VIETQR"]
+      "enum": ["P2P", "P2M", "ME2ME"]
     },
-    "location": {
+    "target_account": {
       "type": "object",
-      "required": ["lat", "lon", "ip_address"],
+      "required": ["target_account_id", "merchant_id", "mcc"],
       "properties": {
-        "lat": { "type": "number", "minimum": -90, "maximum": 90 },
-        "lon": { "type": "number", "minimum": -180, "maximum": 180 },
-        "ip_address": {
-          "type": "string",
-          "pattern": "^(\\d{1,3}\\.){3}\\d{1,3}$"
-        }
+        "target_account_id": { "type": "string", "pattern": "^(BL_)?ACC_[0-9]{5}$" },
+        "merchant_id": { "type": ["string", "null"], "pattern": "^MER_[0-9]{5}$", "description": "Only for P2M" },
+        "mcc": { "type": ["string", "null"], "pattern": "^[0-9]{4}$", "description": "Only for P2M; 7995 = gambling/betting" }
       },
       "additionalProperties": false
     },
-    "device": {
-      "type": "object",
-      "required": ["device_id", "os_version", "is_rooted_jailbroken"],
-      "properties": {
-        "device_id": { "type": "string" },
-        "os_version": { "type": "string" },
-        "is_rooted_jailbroken": { "type": "boolean" }
-      },
-      "additionalProperties": false
+    "is_new_device": { "type": "boolean" },
+    "is_jailbroken": { "type": "boolean" },
+    "gps_lat": { "type": "number", "minimum": -90, "maximum": 90 },
+    "gps_lon": { "type": "number", "minimum": -180, "maximum": 180 },
+    "ip_prefix": {
+      "type": "string",
+      "pattern": "^(\\d{1,3}\\.){2}\\d{1,3}$"
     },
-    "behavioral_raw": {
+    "behavior": {
       "type": "object",
-      "required": ["pin_retry_count", "session_duration_sec"],
+      "required": ["session_duration", "failed_login_count", "failed_pin_count"],
       "properties": {
-        "pin_retry_count": { "type": "integer", "minimum": 0 },
-        "session_duration_sec": { "type": "number", "minimum": 0 }
+        "session_duration": { "type": "number", "minimum": 0, "description": "Seconds" },
+        "failed_login_count": { "type": "integer", "minimum": 0 },
+        "failed_pin_count": { "type": "integer", "minimum": 0 }
       },
       "additionalProperties": false
     }

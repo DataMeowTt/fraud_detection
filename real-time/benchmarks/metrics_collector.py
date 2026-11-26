@@ -27,7 +27,7 @@ def query_level_latency(client, level: dict):
             quantile(0.95)(dateDiff('millisecond', produced_at, decided_at)) AS p95_ms,
             quantile(0.99)(dateDiff('millisecond', produced_at, decided_at)) AS p99_ms,
             max(dateDiff('millisecond', produced_at, decided_at))            AS max_ms
-        FROM fraud_detection.transactions
+        FROM fraud_detection.decision_transactions
         WHERE NOT startsWith(source_account_id, {excluded_prefix:String})
           AND produced_at >= {start:DateTime64(6)}
           AND produced_at <  {end:DateTime64(6)}

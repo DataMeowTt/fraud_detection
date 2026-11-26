@@ -21,7 +21,6 @@ echo "[MinIO Init] Created: flink-savepoints"
 mc mb --ignore-existing "$MINIO_ALIAS/ml-models"
 echo "[MinIO Init] Created: ml-models"
 
-# keeps MinIO in sync with the model FeatureExtractor was written for (services/ml-training/train.py output)
 mc cp /model_detection.json "$MINIO_ALIAS/ml-models/model_detection.json"
 echo "[MinIO Init] Uploaded: ml-models/model_detection.json"
 

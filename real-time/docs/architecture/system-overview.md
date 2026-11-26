@@ -55,7 +55,7 @@ repository root.
 
 | Component | Technology | Responsibility |
 |---|---|---|
-| Transaction Generator | Python (`services/transaction-generator`) | Produces synthetic P2P transfers (GPS location, device, session behavior) and startup rules to Kafka, with labelled fraud scenarios for evaluation |
+| Transaction Generator | Python (`transaction-generator/`, repo root) | Produces synthetic transactions (TRANSFER / PAYMENT / WITHDRAWAL / TOPUP / BILL_PAY) on an hourly 300–7,000 tx/s curve and startup rules to Kafka, with labelled fraud scenarios for evaluation |
 | Message Bus | Apache Kafka (3-broker cluster) | Decouples ingestion from processing; hosts `transactions`, `rules-updates`, and `fraud-alerts` topics |
 | Stream Processing | Apache Flink 1.20 (`flink-jobs/`) | Runs the single `DecisionAggregatorJob`, which composes the Rules, CEP, and ML engines |
 | Object Storage | MinIO | Stores the trained XGBoost model (`ml-models` bucket) and Flink checkpoints/savepoints |
@@ -67,10 +67,11 @@ repository root.
 
 The platform runs a single Flink job, `DecisionAggregatorJob`
 (`flink-jobs/decision-aggregator/src/main/java/com/frauddetection/aggregator/DecisionAggregatorJob.java`),
-rather than three independent jobs. It reads the `transactions` topic keyed by `source_account_id`,
-connects it to a broadcast stream of `rules-updates`, and evaluates each transaction through
-`DecisionPipeline` — a single `KeyedBroadcastProcessFunction` that internally calls into the
-Rules, CEP, and ML engines in priority order. See `component-design.md` for engine-level detail
+rather than three independent jobs. It reads the `transactions` topic, copies each transaction once per
+key type (`S|<source_account_id>` and `T|<target_account_id>`), keys the copies by that string and connects
+them to a broadcast stream of `rules-updates`. `KeyedStage` runs Rules and CEP on the sender copy and counts
+the receiver's activity on the receiver copy; `DecisionMerger` joins the two by `tx_id` and runs ML scoring
+when Rules and CEP passed. See `component-design.md` for engine-level detail
 and `data-flow.md` for the full request-to-decision trace.
 
 ## Key Design Decisions

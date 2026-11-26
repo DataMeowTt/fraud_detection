@@ -1,6 +1,14 @@
 import React from 'react';
 import { RefreshCw, Pause, Clock } from 'lucide-react';
-import { WINDOWS, fmtNum, fmtSim, fmtTime } from '../services/format';
+import { fmtNum, fmtSim, fmtTime } from '../lib/format';
+
+// simulated time back from the run's latest event; 0 = the whole run
+const WINDOWS = [
+  { label: 'Whole run', minutes: 0 },
+  { label: '6h', minutes: 360 },
+  { label: '1d', minutes: 1440 },
+  { label: '7d', minutes: 10080 },
+];
 
 export default function Header({ title, subtitle, windowMinutes, setWindowMinutes, autoRefresh, setAutoRefresh, updatedAt, simClock, showControls }) {
   return (

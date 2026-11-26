@@ -15,7 +15,10 @@ services:
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
-      KAFKA_MIN_INSYNC_REPLICAS: 2
+      KAFKA_MIN_INSYNC_REPLICAS: 1
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       CLUSTER_ID: ${KAFKA_CLUSTER_ID}
       KAFKA_HEAP_OPTS: "-Xmx512m -Xms512m"
 
@@ -42,7 +45,10 @@ services:
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
-      KAFKA_MIN_INSYNC_REPLICAS: 2
+      KAFKA_MIN_INSYNC_REPLICAS: 1
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       CLUSTER_ID: ${KAFKA_CLUSTER_ID}
       KAFKA_HEAP_OPTS: "-Xmx512m -Xms512m"
 
@@ -69,7 +75,10 @@ services:
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
-      KAFKA_MIN_INSYNC_REPLICAS: 2
+      KAFKA_MIN_INSYNC_REPLICAS: 1
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       CLUSTER_ID: ${KAFKA_CLUSTER_ID}
       KAFKA_HEAP_OPTS: "-Xmx512m -Xms512m"
 
@@ -94,28 +103,6 @@ services:
       - ./kafka/scripts/create-topics.sh:/create-topics.sh
     entrypoint: ["/bin/sh", "/create-topics.sh"]
     restart: on-failure
-
-  transaction-generator:
-    build: ../services/transaction-generator
-    profiles: ["seed"]
-    # live TPS changes: `docker attach` and type a value, or write it to /tmp/tps_control via docker exec
-    stdin_open: true
-    tty: true
-    volumes:
-      - ../schemas/transaction-schema.json:/app/schemas/transaction-schema.json:ro
-    environment:
-      KAFKA_BOOTSTRAP_SERVERS: kafka-1:19092,kafka-2:19092,kafka-3:19092
-      CLICKHOUSE_HOST: clickhouse
-      FLINK_URL: http://jobmanager:8081
-    depends_on:
-      kafka-1:
-        condition: service_healthy
-      kafka-2:
-        condition: service_healthy
-      kafka-3:
-        condition: service_healthy
-      clickhouse:
-        condition: service_started
 
   dlq-tool:
     build: ../services/dlq-tool
@@ -163,9 +150,54 @@ services:
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
     volumes:
       - ./minio/scripts/init-buckets.sh:/init-buckets.sh
-      - ../services/ml-training/data/model_detection.json:/model_detection.json:ro
+      - ../../ml-training/data/model_detection.json:/model_detection.json:ro
     entrypoint: ["/bin/sh", "/init-buckets.sh"]
     restart: on-failure
+
+  # Feature store of the ML layer: the account profile (persona, familiar_account, avg_amount_*) per account
+  redis:
+    image: redis:7.4-alpine
+    container_name: redis
+    hostname: redis
+    command: ["redis-server", "--save", "60", "1000"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Loads fraud_detection.accounts into Redis; re-run after re-seeding the pool: docker compose run --rm redis-init
+  redis-init:
+    image: redis:7.4-alpine
+    container_name: redis-init
+    depends_on:
+      redis:
+        condition: service_healthy
+      clickhouse:
+        condition: service_started
+    volumes:
+      - ./redis/scripts/load-accounts.sh:/load-accounts.sh:ro
+    entrypoint: ["/bin/sh", "/load-accounts.sh"]
+    restart: "no"
+
+  # Redis UI: http://localhost:5540 (the "feature-store" database is pre-registered)
+  redisinsight:
+    image: redis/redisinsight:latest
+    container_name: redisinsight
+    ports:
+      - "5540:5540"
+    environment:
+      RI_REDIS_HOST: redis
+      RI_REDIS_PORT: "6379"
+      RI_REDIS_ALIAS: feature-store
+    volumes:
+      - redisinsight-data:/data
+    depends_on:
+      - redis
 
   jobmanager:
     build: ./flink
@@ -180,13 +212,15 @@ services:
       - ../schemas:/opt/flink/schemas:ro
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka-1:19092,kafka-2:19092,kafka-3:19092
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: jobmanager
-        parallelism.default: 10
+        parallelism.default: 6
         state.backend.type: ${FLINK_STATE_BACKEND}
         state.checkpoints.dir: s3://flink-checkpoints/checkpoints
         state.savepoints.dir: s3://flink-savepoints/savepoints
-        execution.checkpointing.interval: 600s
+        execution.checkpointing.interval: 60s
         execution.checkpointing.mode: AT_LEAST_ONCE
         restart-strategy.type: fixed-delay
         restart-strategy.fixed-delay.attempts: 5
@@ -215,14 +249,16 @@ services:
       - ../schemas:/opt/flink/schemas:ro
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka-1:19092,kafka-2:19092,kafka-3:19092
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: jobmanager
-        parallelism.default: 10
-        taskmanager.numberOfTaskSlots: 10
+        parallelism.default: 6
+        taskmanager.numberOfTaskSlots: 6
         state.backend.type: ${FLINK_STATE_BACKEND}
         state.checkpoints.dir: s3://flink-checkpoints/checkpoints
         state.savepoints.dir: s3://flink-savepoints/savepoints
-        execution.checkpointing.interval: 600s
+        execution.checkpointing.interval: 60s
         execution.checkpointing.mode: AT_LEAST_ONCE
         restart-strategy.type: fixed-delay
         restart-strategy.fixed-delay.attempts: 5
@@ -236,6 +272,7 @@ services:
         metrics.reporter.prom.port: 9249
     depends_on:
       - jobmanager
+      - redis
 
   prometheus:
     image: prom/prometheus:latest
@@ -311,6 +348,8 @@ services:
       - prometheus
 
 volumes:
+  redis-data:
+  redisinsight-data:
   minio-data:
   clickhouse_data:
   grafana-storage:

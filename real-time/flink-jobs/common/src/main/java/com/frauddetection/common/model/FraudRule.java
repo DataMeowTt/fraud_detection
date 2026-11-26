@@ -12,16 +12,16 @@ public class FraudRule implements Serializable {
     public String ruleId;
 
     @JsonProperty("field")
-    public String field;       // "amount", "source_account_id", "target_account_id"
+    public String field;       // dot path into the transaction, e.g. "amount", "behavior.session_duration"
 
     @JsonProperty("operator")
     public String operator;    // "GT", "GTE", "LT", "LTE", "EQ", "NEQ"
 
     @JsonProperty("threshold")
-    public long threshold;     // dùng cho numeric fields
+    public double threshold;   // numeric fields
 
     @JsonProperty("value")
-    public String value;       // dùng cho string fields
+    public String value;       // text fields; "true"/"false" for boolean fields
 
     @JsonProperty("action")
     public String action;      // "BLOCK", "ALERT"

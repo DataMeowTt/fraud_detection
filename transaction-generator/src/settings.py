@@ -1,0 +1,227 @@
+import os
+from datetime import datetime, timedelta, timezone
+
+# ── Connections ──────────────────────────────────────────────
+KAFKA_BOOTSTRAP_SERVERS = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:29092")
+CLICKHOUSE_HOST         = os.getenv("CLICKHOUSE_HOST", "localhost")
+FLINK_URL               = os.getenv("FLINK_URL", "http://localhost:8081")
+
+TRANSACTIONS_TOPIC = "transactions"
+RULES_TOPIC        = "rules-updates"
+
+# ── Run ──────────────────────────────────────────────────────
+SEED               = 42
+QUEUE_BUFFER_TICKS = 5
+# Ticks sent before the run to warm Kafka/Flink up: decided by Flink but never written to ClickHouse.
+WARMUP_TICKS       = 10
+TPS_CONTROL_PATH   = "/tmp/tps_control"
+
+# The simulated clock runs in Vietnam local time; timestamps are emitted in UTC.
+LOCAL_TZ      = timezone(timedelta(hours=7))
+START_DATE    = datetime(2026, 1, 1, tzinfo=LOCAL_TZ)
+TICKS_PER_DAY = 60  # 1 tick = 1 real second = 24 simulated minutes
+
+# Normal tx per tick (fraud comes on top and is not counted).
+MIN_THROUGHPUT = 300
+MAX_THROUGHPUT = 7_000
+
+# Load per local hour (00h..23h): 0 = MIN_THROUGHPUT, 1 = MAX_THROUGHPUT. Lunch peaks, nights are quiet.
+HOUR_LOAD = [
+    0.10, 0.04, 0.00, 0.00, 0.03, 0.12,  # 00-05
+    0.35, 0.55, 0.70, 0.75, 0.82, 1.00,  # 06-11
+    1.00, 0.80, 0.65, 0.62, 0.66, 0.75,  # 12-17
+    0.80, 0.85, 0.75, 0.55, 0.35, 0.20,  # 18-23
+]
+
+# ── Account pool ─────────────────────────────────────────────
+NUM_ACCOUNTS = 20_000
+
+PERSONA_WEIGHTS = {"STUDENT": 0.20, "EMPLOYEE": 0.55, "MERCHANT": 0.10, "RETIREE": 0.15}
+
+# persona -> avg_amount_30d range (VND)
+PERSONA_AVG_AMOUNT = {
+    "STUDENT":  (100_000,   800_000),
+    "EMPLOYEE": (500_000,   5_000_000),
+    "MERCHANT": (3_000_000, 20_000_000),
+    "RETIREE":  (300_000,   3_000_000),
+}
+
+KYC_LEVEL_WEIGHTS  = {"BASIC": 0.15, "BIOMETRIC_VERIFIED": 0.85}
+KYC_STATUS_WEIGHTS = {"VERIFIED": 0.95, "PENDING": 0.02, "EXPIRED": 0.03}
+
+# (share, min_age_days, max_age_days)
+ACCOUNT_AGE_BUCKETS = [
+    (0.95, 365, 3650),
+    (0.04,  30,  365),
+    (0.01,   1,   30),
+]
+
+FAMILIAR_ACCOUNTS_RANGE = (2, 8)
+
+
+CITY_COORDS = {
+    "Hanoi":     (21.0285, 105.8542),
+    "HCM City":  (10.7626, 106.6602),
+    "Da Nang":   (16.0544, 108.2022),
+    "Can Tho":   (10.0452, 105.7469),
+    "Hai Phong": (20.8449, 106.6881),
+}
+ACCOUNT_LOCATION_SPREAD_DEG = 0.15  # ~15km around the city center
+TX_LOCATION_JITTER_DEG      = 0.01  # ~1km around the account's home
+
+IP_PREFIX_POOL = ["14.232.208", "27.72.59", "42.112.211", "115.78.0", "203.113.128"]
+
+# ── Merchants (P2M targets) ──────────────────────────────────
+MCC_GROCERY    = "5411"
+MCC_RESTAURANT = "5812"
+MCC_RETAIL     = "5999"
+MCC_FUEL       = "5541"
+MCC_TELECOM    = "4814"
+MCC_UTILITIES  = "4900"
+MCC_GAMBLING   = "7995"  # gambling / betting
+MCC_JEWELRY    = "5944"  # gold / jewelry: only the fraudsters' merchants, easy to resell for cash
+
+# mcc -> share of merchant accounts
+MERCHANT_MCC_WEIGHTS = {
+    MCC_GROCERY:    0.25,
+    MCC_RESTAURANT: 0.25,
+    MCC_RETAIL:     0.15,
+    MCC_FUEL:       0.10,
+    MCC_TELECOM:    0.10,
+    MCC_UTILITIES:  0.10,
+    MCC_GAMBLING:   0.05,
+}
+
+# ── Normal traffic ───────────────────────────────────────────
+# persona -> txn_type mix: TRANSFER is always the most common, BILL_PAY the least
+TXN_TYPE_WEIGHTS = {
+    "STUDENT":  {"TRANSFER": 0.45, "PAYMENT": 0.30, "WITHDRAWAL": 0.08, "TOPUP": 0.12, "BILL_PAY": 0.05},
+    "EMPLOYEE": {"TRANSFER": 0.45, "PAYMENT": 0.28, "WITHDRAWAL": 0.10, "TOPUP": 0.10, "BILL_PAY": 0.07},
+    "MERCHANT": {"TRANSFER": 0.55, "PAYMENT": 0.20, "WITHDRAWAL": 0.12, "TOPUP": 0.07, "BILL_PAY": 0.06},
+    "RETIREE":  {"TRANSFER": 0.35, "PAYMENT": 0.25, "WITHDRAWAL": 0.22, "TOPUP": 0.10, "BILL_PAY": 0.08},
+}
+
+CHANNEL_WEIGHTS = {
+    "TRANSFER":   {"MOBILE": 0.65, "IB": 0.25, "ATM": 0.10},
+    "PAYMENT":    {"POS": 0.45, "QR": 0.40, "MOBILE": 0.15},
+    "WITHDRAWAL": {"ATM": 1.00},
+    "TOPUP":      {"MOBILE": 0.80, "IB": 0.20},
+    "BILL_PAY":   {"MOBILE": 0.60, "IB": 0.40},
+}
+
+# ME2ME = the owner on both sides (own e-wallet, cash withdrawal)
+COUNTERPARTY_WEIGHTS = {
+    "TRANSFER":   {"P2P": 0.85, "ME2ME": 0.15},
+    "PAYMENT":    {"P2M": 1.00},
+    "WITHDRAWAL": {"ME2ME": 1.00},
+    "TOPUP":      {"ME2ME": 0.60, "P2M": 0.40},
+    "BILL_PAY":   {"P2M": 1.00},
+}
+
+# txn_type -> amount as a multiple of the account's avg_amount_7d
+AMOUNT_MULTIPLIER = {"TRANSFER": 1.0, "PAYMENT": 0.4, "WITHDRAWAL": 0.8, "TOPUP": 0.2, "BILL_PAY": 0.5}
+AMOUNT_SPREAD     = 0.4  # sigma of the log-normal noise around the expected amount
+MIN_AMOUNT        = 10_000
+# Normal amounts stay below the fraud thresholds (RAPID_FANOUT >= 50M), so labels stay clean
+# (except the BIG_PURCHASE noise below, which is meant to overlap the ML fraud amounts).
+MAX_NORMAL_AMOUNT = 45_000_000
+
+FAMILIAR_TRANSFER_PROB = 0.70  # P2P transfers that go to one of the account's familiar accounts
+CREDIT_CARD_PROB       = 0.30  # PAYMENTs made with a credit card; everything else is Debit
+
+SESSION_MEDIAN_SEC  = 45.0
+SESSION_SPREAD      = 0.5
+MIN_NORMAL_SESSION  = 8.0  # above the SHORT_SESSION rule threshold
+FAILED_LOGIN_WEIGHTS = {0: 0.92, 1: 0.06, 2: 0.02}
+FAILED_PIN_WEIGHTS   = {0: 0.94, 1: 0.05, 2: 0.01}
+
+# Noise: legit but unusual normal traffic, so no single signal separates the ML fraud (same as in training).
+TRAVEL_START_PROB    = 0.007     # per account per simulated day: leaves on a 1-3 day business trip
+TRAVEL_DAYS          = (1, 3)
+TRAVEL_SPEED_KMH     = 500       # the account makes no transaction while on the way (stays under IMPOSSIBLE_TRAVEL)
+PIN_FAIL_RATE        = 0.010     # tx where the owner types a wrong PIN 3 times first
+BIG_PURCHASE_RATE    = 0.010     # TRANSFER / PAYMENT / BILL_PAY far above the usual amount (car, tuition, deposit)
+BIG_PURCHASE_RATIO   = (15, 60)  # x avg_amount_30d, the same range as the ML fraud
+BIG_PURCHASE_TYPES   = ("TRANSFER", "PAYMENT", "BILL_PAY")
+
+# ── Fraud ────────────────────────────────────────────────────
+# Fraud tx per normal tx, per local hour. Nights are quiet but riskier: owners are asleep and
+# don't see the notifications, so the fraud share is much higher there.
+FRAUD_RATIO_BY_HOUR = [
+    0.025, 0.030, 0.030, 0.030, 0.025, 0.020,  # 00-05
+    0.008, 0.005, 0.004, 0.004, 0.004, 0.003,  # 06-11
+    0.003, 0.004, 0.004, 0.004, 0.004, 0.005,  # 12-17
+    0.005, 0.005, 0.005, 0.006, 0.010, 0.015,  # 18-23
+]
+
+NIGHT_HOURS = range(0, 6)
+
+# Relative share of each pattern's fraud txs. Night: account takeover; day: scams that trick the
+# owner into paying a mule. The last 5 patterns are the ML ones (SCAM_TRANSFER: the owner sends the money
+# himself, so only during the day).
+SCENARIO_MIX = {
+    "NIGHT": {
+        "HIGH_AMOUNT_SINGLE": 1.0, "JAILBROKEN_DEVICE": 2.0, "SHORT_SESSION": 2.0, "NEW_DEVICE": 3.0,
+        "BLACKLISTED_TARGET": 0.5, "IMPOSSIBLE_TRAVEL": 2.0, "RAPID_FANOUT": 3.0, "BRUTE_FORCE": 3.0,
+        "SOFT_TAKEOVER": 3.0, "SCAM_TRANSFER": 0.0, "CARD_TAKEOVER": 1.0, "NEAR_BRUTE_FORCE": 2.0, "SLOW_DRAIN": 3.0,
+    },
+    "DAY": {
+        "HIGH_AMOUNT_SINGLE": 2.0, "JAILBROKEN_DEVICE": 1.0, "SHORT_SESSION": 1.0, "NEW_DEVICE": 1.0,
+        "BLACKLISTED_TARGET": 4.0, "IMPOSSIBLE_TRAVEL": 1.0, "RAPID_FANOUT": 1.0, "BRUTE_FORCE": 1.0,
+        "SOFT_TAKEOVER": 1.0, "SCAM_TRANSFER": 4.0, "CARD_TAKEOVER": 3.0, "NEAR_BRUTE_FORCE": 1.0, "SLOW_DRAIN": 1.0,
+    },
+}
+
+HIGH_AMOUNT_THRESHOLD = 1_000_000_000
+SHORT_SESSION_SEC     = 7
+
+BLACKLIST_PREFIX = "BL_ACC_"
+
+IMPOSSIBLE_SPEED_KMH = 900
+RAPID_FANOUT_TARGETS = 5
+RAPID_FANOUT_AMOUNT  = (50_000_000, 300_000_000)
+RAPID_FANOUT_WINDOW  = 120  # seconds
+BRUTE_FORCE_MIN_FAILS   = 3
+BRUTE_FORCE_BIG_AMOUNT  = 20_000_000
+
+# ML patterns: same shapes as ml-training/notebooks/generate_training_data.ipynb, under every Rule/CEP threshold.
+# ML fraud receivers look like ordinary accounts (ids above the pool's range), so the id never gives the label
+# away: who they are is only known from the ground truth (raw_transactions.fraud_pattern)
+FRD_MULE_ID_START     = 90_000       # ACC_90000.. mules
+FRD_MERCHANT_ID_START = 99_000       # ACC_99000.. merchants, merchant_id MER_99000..
+# Mules work in short campaigns, like rented accounts: a few collect from many victims for some hours, get emptied
+# and dropped, then fresh ones take over. So an active mule receives far more than a normal account (target_receiving_3h).
+ACTIVE_MULES        = 3
+MULE_LIFETIME_H     = (6, 12)
+MULE_ID_RANGE       = 9_000          # ACC_90000..ACC_98999, reused in a cycle (long after the last use)
+N_FRD_MERCHANTS     = 300
+ML_FRAUD_MAX_AMOUNT = 999_000_000    # just under the HIGH_AMOUNT_SINGLE rule
+
+# pattern -> persona of the victim (the pool itself is ~55% EMPLOYEE, 20% STUDENT, 15% RETIREE, 10% MERCHANT)
+VICTIM_PERSONA_WEIGHTS = {
+    "SOFT_TAKEOVER":    {"RETIREE": 0.40, "EMPLOYEE": 0.35, "STUDENT": 0.15, "MERCHANT": 0.10},
+    "SCAM_TRANSFER":    {"RETIREE": 0.50, "EMPLOYEE": 0.25, "STUDENT": 0.15, "MERCHANT": 0.10},
+    "CARD_TAKEOVER":    {"RETIREE": 0.15, "EMPLOYEE": 0.55, "STUDENT": 0.20, "MERCHANT": 0.10},
+    "NEAR_BRUTE_FORCE": {"RETIREE": 0.45, "EMPLOYEE": 0.30, "STUDENT": 0.15, "MERCHANT": 0.10},
+    "SLOW_DRAIN":       {"RETIREE": 0.40, "EMPLOYEE": 0.25, "STUDENT": 0.05, "MERCHANT": 0.30},
+}
+
+# CARD_TAKEOVER: victim persona -> where the found card gets spent
+CARD_MERCHANT_WEIGHTS = {
+    "RETIREE":  {"JEWELRY": 0.45, "GAMBLING": 0.30, "SHOP": 0.25},
+    "EMPLOYEE": {"JEWELRY": 0.25, "GAMBLING": 0.25, "SHOP": 0.50},
+    "STUDENT":  {"JEWELRY": 0.10, "GAMBLING": 0.50, "SHOP": 0.40},
+    "MERCHANT": {"JEWELRY": 0.35, "GAMBLING": 0.20, "SHOP": 0.45},
+}
+
+# Published to rules-updates at startup.
+RULES = [
+    {"rule_id": "HIGH_AMOUNT_SINGLE", "field": "amount", "operator": "GT",
+     "threshold": HIGH_AMOUNT_THRESHOLD, "action": "BLOCK", "enabled": True},
+    {"rule_id": "JAILBROKEN_DEVICE", "field": "is_jailbroken", "operator": "EQ",
+     "value": "true", "action": "BLOCK", "enabled": True},
+    {"rule_id": "SHORT_SESSION", "field": "behavior.session_duration", "operator": "LT",
+     "threshold": SHORT_SESSION_SEC, "action": "ALERT", "enabled": True},
+    {"rule_id": "NEW_DEVICE", "field": "is_new_device", "operator": "EQ",
+     "value": "true", "action": "ALERT", "enabled": True},
+]

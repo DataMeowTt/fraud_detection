@@ -1,8 +1,9 @@
 package com.frauddetection.cep.processor;
 
+import com.frauddetection.cep.patterns.BlacklistedTargetPattern;
+import com.frauddetection.cep.patterns.BruteForcePattern;
 import com.frauddetection.cep.patterns.CepPattern;
 import com.frauddetection.cep.patterns.ImpossibleTravelPattern;
-import com.frauddetection.cep.patterns.PinBruteForcePattern;
 import com.frauddetection.cep.patterns.RapidFanoutPattern;
 import com.frauddetection.common.model.DecisionStatus;
 import com.frauddetection.common.model.Transaction;
@@ -15,35 +16,30 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-
 public class CepEvaluator {
 
-    private final List<CepPattern> blockPatterns;
-    private final List<CepPattern> alertPatterns;
+    // every pattern is severe -> BLOCK; checked in this order
+    private final List<CepPattern> patterns;
 
     public CepEvaluator(RuntimeContext ctx) {
         ParameterTool params = loadParams();
-        blockPatterns = List.of(
+        patterns = List.of(
+                new BlacklistedTargetPattern(params),
                 new ImpossibleTravelPattern(ctx, params),
-                new RapidFanoutPattern(ctx, params)
-        );
-        alertPatterns = List.of(
-                new PinBruteForcePattern(ctx, params)
+                new RapidFanoutPattern(ctx, params),
+                new BruteForcePattern(ctx, params)
         );
     }
 
+    // Every pattern sees every transaction (so its per-account state stays current); the first match wins.
     public Optional<CepResult> evaluate(Transaction tx) throws Exception {
-        for (CepPattern pattern : blockPatterns) {
-            if (pattern.matches(tx)) {
-                return Optional.of(new CepResult(DecisionStatus.BLOCK, pattern.getName()));
+        CepResult result = null;
+        for (CepPattern pattern : patterns) {
+            if (pattern.matches(tx) && result == null) {
+                result = new CepResult(DecisionStatus.BLOCK, pattern.getName());
             }
         }
-        for (CepPattern pattern : alertPatterns) {
-            if (pattern.matches(tx)) {
-                return Optional.of(new CepResult(DecisionStatus.ALERT, pattern.getName()));
-            }
-        }
-        return Optional.empty();
+        return Optional.ofNullable(result);
     }
 
     public record CepResult(DecisionStatus status, String patternName) {}

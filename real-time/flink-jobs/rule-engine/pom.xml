@@ -50,7 +50,7 @@
             <artifactId>flink-test-utils</artifactId>
         </dependency>
 
-        <!-- ClickHouse JDBC — queries fraud_detection.transactions in RuleEngineTest latency check -->
+        <!-- ClickHouse JDBC — queries fraud_detection.decision_transactions in RuleEngineTest latency check -->
         <dependency>
             <groupId>com.clickhouse</groupId>
             <artifactId>clickhouse-jdbc</artifactId>

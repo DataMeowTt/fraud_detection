@@ -59,9 +59,9 @@ Fixes (`src/fixes.py`) — add a new named function to `FIXES` for a new kind of
 
 | Fix | Does |
 |---|---|
-| `normalize_account_ids` | `acc_123`, `ACC2_00123`, `bl_acc_7` → `ACC_00123`, `ACC_00123`, `BL_ACC_00007` |
+| `normalize_account_ids` | `source_account.source_account_id` / `target_account.target_account_id`: `acc_123`, `ACC2_00123`, `bl_acc_7` → `ACC_00123`, `ACC_00123`, `BL_ACC_00007` |
 | `round_amount` | whole VND (Flink maps `amount` to a long); numeric strings → numbers |
-| `normalize_timestamp` | any ISO-8601-ish `simulation_timestamp` → UTC, ms precision, `Z` |
+| `normalize_timestamp` | any ISO-8601-ish `event_timestamp` → UTC, ms precision, `Z` |
 | `drop_unknown_fields` | removes fields the schema doesn't declare, at every level |
 
 ## Inspect (read-only)
@@ -79,7 +79,7 @@ topic/partition/offset. Reads the whole topic with a throwaway consumer group, s
 
 ## Notes
 
-- **Late events**: a replayed transaction keeps its original `simulation_timestamp` but reaches CEP
+- **Late events**: a replayed transaction keeps its original `event_timestamp` but reaches CEP
   after newer transactions of the same account, so per-account sequence patterns (e.g.
   `IMPOSSIBLE_TRAVEL` compares against the most recent location, not the one just before it in
   time) may score it differently than in-order arrival would have.

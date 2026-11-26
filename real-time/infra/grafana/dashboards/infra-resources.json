@@ -511,7 +511,12 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (consumergroup, topic) (kafka_consumergroup_lag)",
+          "expr": "sum(flink_taskmanager_job_task_operator_KafkaSourceReader_KafkaConsumer_records_lag_max)",
+          "legendFormat": "decision-aggregator · transactions (Flink)"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (consumergroup, topic) (kafka_consumergroup_lag{consumergroup!~\"decision-aggregator.*\"})",
           "legendFormat": "{{consumergroup}} · {{topic}}"
         }
       ],
@@ -547,7 +552,7 @@
           "placement": "bottom"
         }
       },
-      "description": "Includes decision-aggregator (Flink) and dlq-tool."
+      "description": "decision-aggregator: Flink's own lag (records not yet read). kafka-exporter's committed-offset lag would show a sawtooth, since Flink commits offsets only on checkpoints. dlq-tool: kafka-exporter."
     },
     {
       "id": 11,

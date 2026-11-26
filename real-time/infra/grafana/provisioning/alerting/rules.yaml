@@ -103,7 +103,7 @@ groups:
               format: 1
               rawSql: >-
                 SELECT toFloat64(quantile(0.99)(dateDiff('millisecond', produced_at, decided_at))) AS p99
-                FROM fraud_detection.transactions
+                FROM fraud_detection.decision_transactions
                 WHERE produced_at >= now() - INTERVAL 5 MINUTE
                 HAVING count() > 0
           - refId: B

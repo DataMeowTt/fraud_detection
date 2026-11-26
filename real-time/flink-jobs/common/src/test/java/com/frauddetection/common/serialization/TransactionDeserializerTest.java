@@ -24,13 +24,16 @@ class TransactionDeserializerTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String VALID = """
             {"tx_id": "tx_0123456789abcdef0123456789abcdef",
-             "simulation_timestamp": "2026-01-01T14:00:00.000Z",
+             "event_timestamp": "2026-01-01T14:00:00.000Z",
              "produced_at": "2026-11-02T08:12:50.469251Z",
-             "source_account_id": "ACC_00001", "target_account_id": "BL_ACC_00002",
-             "amount": 499000.0, "channel": "POS", "payment_method": "VISA",
-             "location": {"lat": 21.0285, "lon": 105.8542, "ip_address": "14.232.208.1"},
-             "device": {"device_id": "dev_ios_1", "os_version": "iOS 18.2", "is_rooted_jailbroken": false},
-             "behavioral_raw": {"pin_retry_count": 0, "session_duration_sec": 4.6}}
+             "amount": 499000, "txn_type": "PAYMENT", "channel": "POS",
+             "source_account": {"source_account_id": "ACC_00001", "card_type": "Credit"},
+             "counterparty_type": "P2M",
+             "target_account": {"target_account_id": "ACC_00002",
+                                "merchant_id": "MER_00002", "mcc": "7995"},
+             "is_new_device": false, "is_jailbroken": false,
+             "gps_lat": 21.0285, "gps_lon": 105.8542, "ip_prefix": "14.232.208",
+             "behavior": {"session_duration": 42.5, "failed_login_count": 0, "failed_pin_count": 1}}
             """;
 
     private TransactionDeserializer deserializer;
@@ -63,8 +66,11 @@ class TransactionDeserializerTest {
         Either<Transaction, DlqRecord> result = deserialize(record(VALID));
 
         assertTrue(result.isLeft());
-        assertEquals("ACC_00001", result.left().sourceAccountId);
-        assertEquals(499_000L, result.left().amount);
+        Transaction tx = result.left();
+        assertEquals("ACC_00001", tx.sourceAccountId());
+        assertEquals(499_000L, tx.amount);
+        assertEquals("7995", tx.targetAccount.mcc);
+        assertEquals(1, tx.behavior.failedPinCount);
         assertEquals(0, result.left().replayAttempt);
     }
 
@@ -87,12 +93,12 @@ class TransactionDeserializerTest {
 
     @Test
     void schemaViolation_keepsTxIdAndRawPayload() throws Exception {
-        String payload = withField("source_account_id", "acc_1");
+        String payload = withField("txn_type", "REFUND");
         DlqRecord dlq = deserialize(record(payload)).right();
 
         assertEquals(DlqRecord.ErrorType.SCHEMA_VIOLATION, dlq.errorType);
         assertEquals("tx_0123456789abcdef0123456789abcdef", dlq.txId);
-        assertTrue(dlq.errorMessage.contains("source_account_id"), dlq.errorMessage);
+        assertTrue(dlq.errorMessage.contains("txn_type"), dlq.errorMessage);
         assertEquals(payload, dlq.rawPayload);
     }
 
@@ -104,7 +110,7 @@ class TransactionDeserializerTest {
 
     @Test
     void unparseableTimestamp_isSchemaViolationInsteadOfFailingTheJob() throws Exception {
-        DlqRecord dlq = deserialize(record(withField("simulation_timestamp", "2026-01-01 14:00:00"))).right();
+        DlqRecord dlq = deserialize(record(withField("event_timestamp", "2026-01-01 14:00:00"))).right();
 
         assertEquals(DlqRecord.ErrorType.SCHEMA_VIOLATION, dlq.errorType);
     }
@@ -118,5 +124,25 @@ class TransactionDeserializerTest {
         ConsumerRecord<byte[], byte[]> bad = record(withField("amount", "x"));
         bad.headers().add(DlqRecord.ATTEMPT_HEADER, "2".getBytes(StandardCharsets.UTF_8));
         assertEquals(2, deserialize(bad).right().attempt);
+    }
+
+    @Test
+    void warmupHeader_marksTheTransaction() {
+        assertEquals(false, deserialize(record(VALID)).left().warmup);
+
+        ConsumerRecord<byte[], byte[]> warm = record(VALID);
+        warm.headers().add(Transaction.WARMUP_HEADER, "1".getBytes(StandardCharsets.UTF_8));
+        assertTrue(deserialize(warm).left().warmup);
+    }
+
+    @Test
+    void recordTimestamp_isCarriedAsKafkaAt() {
+        assertNull(deserialize(record(VALID)).left().kafkaAt, "no timestamp on the record");
+
+        ConsumerRecord<byte[], byte[]> appended = new ConsumerRecord<>("transactions", 3, 42L,
+                1_767_225_600_123L, org.apache.kafka.common.record.TimestampType.LOG_APPEND_TIME, 0, 0, null,
+                VALID.getBytes(StandardCharsets.UTF_8), new org.apache.kafka.common.header.internals.RecordHeaders(),
+                java.util.Optional.empty());
+        assertEquals("2026-01-01T00:00:00.123Z", deserialize(appended).left().kafkaAt);
     }
 }

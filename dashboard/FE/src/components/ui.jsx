@@ -1,6 +1,6 @@
 import React from 'react';
 import { AlertTriangle, Loader2 } from 'lucide-react';
-import { DECISION_BADGE } from '../services/format';
+import { DECISION_BADGE } from '../lib/theme';
 
 export function Card({ title, icon: Icon, right, subtitle, children, className = '' }) {
   return (

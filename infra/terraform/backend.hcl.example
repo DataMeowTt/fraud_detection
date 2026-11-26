@@ -1,0 +1,7 @@
+# cp backend.hcl.example backend.hcl, fill in, then: terraform init -backend-config=backend.hcl
+bucket       = "fraud-detection-tfstate-<account_id>"   # output of bootstrap/
+key          = "fraud-detection/terraform.tfstate"
+region       = "ap-southeast-1"
+profile      = "<your aws profile>"
+use_lockfile = true
+encrypt      = true

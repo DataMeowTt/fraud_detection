@@ -1,6 +1,9 @@
 package com.frauddetection.aggregator;
 
-import com.frauddetection.aggregator.pipeline.DecisionPipeline;
+import com.frauddetection.aggregator.pipeline.DecisionMerger;
+import com.frauddetection.aggregator.pipeline.KeyFanOut;
+import com.frauddetection.aggregator.pipeline.KeyedStage;
+import com.frauddetection.aggregator.pipeline.PartialResult;
 import com.frauddetection.aggregator.sink.ClickHouseSink;
 import com.frauddetection.aggregator.sink.DlqClickHouseSink;
 import com.frauddetection.common.model.DlqRecord;
@@ -37,7 +40,7 @@ public class DecisionAggregatorJob {
     public static void main(String[] args) throws Exception {
 
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
-        env.setParallelism(10);
+        env.setParallelism(6);  // = transactions partitions
         env.enableCheckpointing(60_000);
         env.getCheckpointConfig().setCheckpointingConsistencyMode(
                 org.apache.flink.core.execution.CheckpointingMode.AT_LEAST_ONCE);
@@ -68,7 +71,7 @@ public class DecisionAggregatorJob {
 
         DataStream<Transaction> transactions = transactionsRaw.assignTimestampsAndWatermarks(
                 WatermarkStrategy.<Transaction>forBoundedOutOfOrderness(Duration.ofSeconds(5))
-                        .withTimestampAssigner((tx, ts) -> parseEpochMs(tx.simulationTimestamp)));
+                        .withTimestampAssigner((tx, ts) -> parseEpochMs(tx.eventTimestamp)));
 
         SingleOutputStreamOperator<FraudRule> rulesRaw = env
                 .fromSource(rulesSource, WatermarkStrategy.noWatermarks(), "kafka-rules")
@@ -79,16 +82,29 @@ public class DecisionAggregatorJob {
 
         BroadcastStream<FraudRule> broadcastRules = rulesRaw.broadcast(RuleStateDescriptor.DESCRIPTOR);
 
-        SingleOutputStreamOperator<FraudDecision> decisions = transactions
-                .keyBy(tx -> tx.sourceAccountId)
+        // each tx is copied per key type ("S|sender", "T|receiver") and keyed by that string; the SOURCE copy
+        // still has one path per account (source -> keyed stage), so CEP sees an account's txs in Kafka order
+        SingleOutputStreamOperator<PartialResult> partials = transactions
+                .flatMap(new KeyFanOut()).name("key-fan-out")
+                .keyBy(keyed -> keyed.key)
                 .connect(broadcastRules)
-                .process(new DecisionPipeline());
+                .process(new KeyedStage()).name("keyed-stage");
 
-        decisions.sinkTo(new ClickHouseSink()).name("clickhouse-sink");
+        // the two parts of a tx meet again by tx_id; ordering across txs doesn't matter any more here
+        SingleOutputStreamOperator<FraudDecision> decisions = partials
+                .keyBy(part -> part.txId)
+                .process(new DecisionMerger()).name("decision-merger");
+
+        // warmup traffic exercises the whole pipeline but stays out of ClickHouse (dashboard, Grafana, eval)
+        DataStream<FraudDecision> recorded = decisions.filter(d -> !d.warmup).name("drop-warmup");
+        recorded.sinkTo(new ClickHouseSink()).name("clickhouse-sink");
+        // the feature vector + score of every ML-scored tx (Rules / CEP decided ones never get features)
+        recorded.filter(d -> d.features != null).name("ml-scored")
+                .sinkTo(ClickHouseSink.enriched()).name("enriched-clickhouse-sink");
 
         // DLQ records go to Kafka (source of truth for services/dlq-tool replay) and to ClickHouse (DLQ dashboard)
         DataStream<DlqRecord> txDlq = transactionsRaw.getSideOutput(txDlqTag)
-                .union(decisions.getSideOutput(DecisionPipeline.PROCESSING_DLQ));
+                .union(partials.getSideOutput(KeyedStage.PROCESSING_DLQ));
         txDlq.sinkTo(dlqSink("transactions-dlq")).name("transactions-dlq-sink");
         txDlq.sinkTo(new DlqClickHouseSink("transactions-dlq")).name("transactions-dlq-clickhouse-sink");
 

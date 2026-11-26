@@ -5,8 +5,8 @@ import subprocess
 import time
 from datetime import datetime, timezone
 
-INFRA_DIR = os.path.join(os.path.dirname(__file__), "..", "infra")
-CONTAINER_NAME = "infra-transaction-generator-1"
+GENERATOR_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "transaction-generator")
+CONTAINER_NAME = "transaction-generator"
 
 LEVELS_OUTPUT_PATH = os.path.join(os.path.dirname(__file__), "..", "performance", "load_test_levels.json")
 
@@ -14,8 +14,8 @@ LEVELS_OUTPUT_PATH = os.path.join(os.path.dirname(__file__), "..", "performance"
 def start_generator() -> None:
     print("[LoadTest] Starting transaction-generator container...")
     subprocess.run(
-        ["docker", "compose", "--profile", "seed", "up", "-d", "--build", "transaction-generator"],
-        cwd=INFRA_DIR,
+        ["docker", "compose", "up", "-d", "--build"],
+        cwd=GENERATOR_DIR,
         check=True,
     )
 
@@ -61,8 +61,8 @@ def main():
 
     print(f"\n[LoadTest] Done. Level windows written to --> {args.output}")
     print("Run metrics_collector.py to compute latency/backpressure per level.")
-    print(f"(transaction-generator keeps running -- `make down` or "
-          f"`docker compose --profile seed down` in infra/ to stop it.)")
+    print("(transaction-generator keeps running -- `docker compose down` in "
+          "transaction-generator/ to stop it.)")
 
 
 if __name__ == "__main__":

@@ -25,14 +25,17 @@ fi
 
 echo "=== [2/6] Truncate ClickHouse ==="
 docker exec clickhouse-server clickhouse-client \
-    --query "TRUNCATE TABLE fraud_detection.transactions" \
-    || fail "truncate transactions"
+    --query "TRUNCATE TABLE fraud_detection.decision_transactions" \
+    || fail "truncate decision_transactions"
 docker exec clickhouse-server clickhouse-client \
-    --query "TRUNCATE TABLE fraud_detection.ground_true_transactions" \
-    || fail "truncate ground_true_transactions"
+    --query "TRUNCATE TABLE fraud_detection.raw_transactions" \
+    || fail "truncate raw_transactions"
 docker exec clickhouse-server clickhouse-client \
     --query "TRUNCATE TABLE IF EXISTS fraud_detection.dlq_records" \
     || fail "truncate dlq_records"
+docker exec clickhouse-server clickhouse-client \
+    --query "TRUNCATE TABLE IF EXISTS fraud_detection.enriched_transactions" \
+    || fail "truncate enriched_transactions"
 echo "  Done"
 
 echo "=== [3/6] Reset Kafka topics ==="
@@ -47,16 +50,17 @@ done
 sleep 3
 docker exec $KAFKA $KAFKA_BIN/kafka-topics.sh \
     --bootstrap-server $KAFKA:19092 \
-    --create --topic transactions --partitions 10 --replication-factor 2 \
+    --create --topic transactions --partitions 6 --replication-factor 1 \
+    --config min.insync.replicas=1 --config message.timestamp.type=LogAppendTime \
     || fail "create topic transactions"
 docker exec $KAFKA $KAFKA_BIN/kafka-topics.sh \
     --bootstrap-server $KAFKA:19092 \
-    --create --topic rules-updates --partitions 1 --replication-factor 2 \
+    --create --topic rules-updates --partitions 1 --replication-factor 1 \
     || fail "create topic rules-updates"
 for DLQ in $DLQ_TOPICS; do
     docker exec $KAFKA $KAFKA_BIN/kafka-topics.sh \
         --bootstrap-server $KAFKA:19092 \
-        --create --if-not-exists --topic $DLQ --partitions 1 --replication-factor 2 \
+        --create --if-not-exists --topic $DLQ --partitions 1 --replication-factor 1 \
         || fail "create topic $DLQ"
 done
 echo "  Done"

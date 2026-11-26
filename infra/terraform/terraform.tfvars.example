@@ -1,0 +1,8 @@
+# cp terraform.tfvars.example terraform.tfvars (git-ignored)
+aws_profile   = "<your aws profile>"
+budget_emails = ["<you>@example.com"]
+
+# Optional overrides
+# stack_instance_type = "m7g.2xlarge"
+# default_ttl_hours   = 4
+# budget_limit_usd    = 20

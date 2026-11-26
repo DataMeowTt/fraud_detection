@@ -1,0 +1,7 @@
+numpy
+pandas
+xgboost==3.2.0
+scikit-learn
+matplotlib
+minio
+jupyter

@@ -318,7 +318,7 @@
           "queryType": "sql",
           "format": 1,
           "editorType": "sql",
-          "rawSql": "SELECT round(quantile(0.99)(dateDiff('millisecond', produced_at, decided_at))) AS p99 FROM fraud_detection.transactions WHERE $__timeFilter(produced_at)"
+          "rawSql": "SELECT round(quantile(0.99)(dateDiff('millisecond', produced_at, decided_at))) AS p99 FROM fraud_detection.decision_transactions WHERE $__timeFilter(produced_at)"
         }
       ],
       "options": {
@@ -376,14 +376,14 @@
           "queryType": "sql",
           "format": 0,
           "editorType": "sql",
-          "rawSql": "SELECT toStartOfSecond(produced_at) AS time, count() AS \"in (produced)\" FROM fraud_detection.transactions WHERE $__timeFilter(produced_at) GROUP BY time ORDER BY time"
+          "rawSql": "SELECT toStartOfSecond(produced_at) AS time, count() AS \"in (produced)\" FROM fraud_detection.decision_transactions WHERE $__timeFilter(produced_at) GROUP BY time ORDER BY time"
         },
         {
           "refId": "B",
           "queryType": "sql",
           "format": 0,
           "editorType": "sql",
-          "rawSql": "SELECT toStartOfSecond(decided_at) AS time, count() AS \"out (decided)\" FROM fraud_detection.transactions WHERE $__timeFilter(decided_at) GROUP BY time ORDER BY time"
+          "rawSql": "SELECT toStartOfSecond(decided_at) AS time, count() AS \"out (decided)\" FROM fraud_detection.decision_transactions WHERE $__timeFilter(decided_at) GROUP BY time ORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -442,7 +442,7 @@
         },
         {
           "refId": "B",
-          "expr": "sum by (consumergroup) (kafka_consumergroup_lag)",
+          "expr": "sum by (consumergroup) (kafka_consumergroup_lag{consumergroup!~\"decision-aggregator.*\"})",
           "legendFormat": "{{consumergroup}} (kafka-exporter)"
         }
       ],
@@ -506,7 +506,7 @@
           "queryType": "sql",
           "format": 0,
           "editorType": "sql",
-          "rawSql": "SELECT toStartOfSecond(decided_at) AS time, quantile(0.50)(dateDiff('millisecond', produced_at, decided_at)) AS p50, quantile(0.95)(dateDiff('millisecond', produced_at, decided_at)) AS p95, quantile(0.99)(dateDiff('millisecond', produced_at, decided_at)) AS p99, max(dateDiff('millisecond', produced_at, decided_at)) AS max FROM fraud_detection.transactions WHERE $__timeFilter(decided_at) GROUP BY time ORDER BY time"
+          "rawSql": "SELECT toStartOfSecond(decided_at) AS time, quantile(0.50)(dateDiff('millisecond', produced_at, decided_at)) AS p50, quantile(0.95)(dateDiff('millisecond', produced_at, decided_at)) AS p95, quantile(0.99)(dateDiff('millisecond', produced_at, decided_at)) AS p99, max(dateDiff('millisecond', produced_at, decided_at)) AS max FROM fraud_detection.decision_transactions WHERE $__timeFilter(decided_at) GROUP BY time ORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -624,7 +624,7 @@
           "queryType": "sql",
           "format": 1,
           "editorType": "sql",
-          "rawSql": "SELECT tx_id, source_account_id, decision, multiIf(cep_pattern IS NOT NULL, cep_pattern, rule_hit IS NOT NULL, rule_hit, 'NONE') AS trigger, dateDiff('millisecond', produced_at, decided_at) AS latency_ms, decided_at FROM fraud_detection.transactions WHERE $__timeFilter(produced_at) ORDER BY latency_ms DESC LIMIT 20"
+          "rawSql": "SELECT tx_id, source_account_id, decision, multiIf(cep_pattern IS NOT NULL, cep_pattern, rule_hit IS NOT NULL, rule_hit, 'NONE') AS trigger, dateDiff('millisecond', produced_at, decided_at) AS latency_ms, decided_at FROM fraud_detection.decision_transactions WHERE $__timeFilter(produced_at) ORDER BY latency_ms DESC LIMIT 20"
         }
       ],
       "options": {

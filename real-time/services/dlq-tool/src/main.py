@@ -113,7 +113,7 @@ def cmd_run(args) -> None:
             if decision.action == "replay":
                 applied = f" fixes={decision.applied}" if decision.applied else ""
                 print(f"[replay] {label} attempt={decision.attempt}{applied}")
-                key = decision.payload.get("source_account_id")
+                key = (decision.payload.get("source_account") or {}).get("source_account_id")
                 producer.produce(TRANSACTIONS_TOPIC, key=key.encode() if isinstance(key, str) else None,
                                  value=orjson.dumps(decision.payload),
                                  headers=[(ATTEMPT_HEADER, str(decision.attempt).encode())],

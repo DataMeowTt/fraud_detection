@@ -1,0 +1,79 @@
+#!/bin/bash
+# First boot of a fraud-detection instance (role: ${role}).
+# Installs Docker + compose + the ECR credential helper, writes /etc/fraud/instance.env and arms the
+# self-terminate timer. Deploying the application itself is not done here.
+set -euxo pipefail
+
+# ── Self-terminate: shutdown => terminate (launch template), after the TTLHours tag or the default ──
+IMDS=http://169.254.169.254/latest
+TOKEN=$(curl -sX PUT "$IMDS/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 21600")
+md() { curl -sf -H "X-aws-ec2-metadata-token: $TOKEN" "$IMDS/meta-data/$1"; }
+TTL_HOURS=$(md tags/instance/TTLHours || echo "${default_ttl_hours}")
+shutdown -h "+$(( TTL_HOURS * 60 ))" "fraud-detection TTL of $TTL_HOURS h reached"
+
+# ── Docker, compose plugin, ECR credential helper ──────────────────────────────────────────────
+dnf install -y docker amazon-ecr-credential-helper
+systemctl enable --now docker
+usermod -aG docker ec2-user
+
+mkdir -p /usr/local/lib/docker/cli-plugins
+curl -fsSL "https://github.com/docker/compose/releases/download/${compose_version}/docker-compose-linux-aarch64" \
+  -o /usr/local/lib/docker/cli-plugins/docker-compose
+chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+
+for home in /root /home/ec2-user; do
+  mkdir -p "$home/.docker"
+  echo '{"credHelpers": {"${ecr_registry}": "ecr-login"}}' > "$home/.docker/config.json"
+done
+chown -R ec2-user:ec2-user /home/ec2-user/.docker
+
+# ── Instance facts for docker compose (--env-file /etc/fraud/instance.env) ────────────────────
+mkdir -p /etc/fraud /opt/fraud
+chown ec2-user:ec2-user /opt/fraud
+cat > /etc/fraud/instance.env <<EOF
+ROLE=${role}
+AWS_REGION=${region}
+INSTANCE_ID=$(md instance-id)
+PRIVATE_IP=$(md local-ipv4)
+PUBLIC_IP=$(md public-ipv4 || true)
+S3_BUCKET=${bucket}
+GLUE_DATABASE=${glue_database}
+WAREHOUSE=s3://${bucket}/warehouse
+ATHENA_WORKGROUP=${athena_workgroup}
+ECR_REGISTRY=${ecr_registry}
+TTL_HOURS=$TTL_HOURS
+EOF
+chmod 644 /etc/fraud/instance.env
+
+echo "fraud-detection ${role} ready" > /etc/fraud/READY
+
+# ── Application: s3://<bucket>/deploy/<role>/ → /opt/fraud, then start it ───────────────────────
+# Uploaded from the laptop by infra/scripts/deploy.sh. Also run by `deploy.sh <role> <dir> --apply`
+# (over SSM) to redeploy on a running node.
+cat > /usr/local/bin/fraud-deploy <<'EOS'
+#!/bin/bash
+# Pull s3://${bucket}/deploy/${role}/ into /opt/fraud and (re)start it:
+# start.sh if the folder has one, otherwise docker compose up -d with /etc/fraud/instance.env.
+set -euo pipefail
+SRC="s3://${bucket}/deploy/${role}/"
+if ! aws s3 ls "$SRC" --region ${region} >/dev/null 2>&1; then
+  echo "nothing to deploy at $SRC"
+  exit 0
+fi
+aws s3 sync "$SRC" /opt/fraud/ --region ${region}
+chown -R ec2-user:ec2-user /opt/fraud
+cd /opt/fraud
+if [ -f start.sh ]; then
+  bash start.sh
+else
+  docker compose --env-file /etc/fraud/instance.env up -d
+fi
+echo "deployed $SRC"
+EOS
+chmod 755 /usr/local/bin/fraud-deploy
+
+if /usr/local/bin/fraud-deploy >> /var/log/fraud-deploy.log 2>&1; then
+  touch /etc/fraud/DEPLOYED
+else
+  touch /etc/fraud/DEPLOY_FAILED
+fi

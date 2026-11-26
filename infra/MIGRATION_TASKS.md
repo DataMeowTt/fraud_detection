@@ -1,0 +1,131 @@
+# Migrate local → AWS: danh sách task
+
+Hạ tầng đã có sẵn (xem `terraform output` trong `infra/terraform`):
+
+| Thành phần | Giá trị |
+|---|---|
+| Bucket | `fraud-detection-178735647078` |
+| Iceberg warehouse | `s3://fraud-detection-178735647078/warehouse` |
+| Glue | database `fraud`, 5 bảng Iceberg đã tạo (`infra/iceberg/create_tables.py`) |
+| Athena | workgroup `fraud-detection` |
+| ECR | `178735647078.dkr.ecr.ap-southeast-1.amazonaws.com/fraud-detection/<repo>` |
+| stack-node | private IP `10.20.1.10`. Biến môi trường nằm trong `/etc/fraud/instance.env` trên máy (`PUBLIC_IP`, `PRIVATE_IP`, `WAREHOUSE`, `ATHENA_WORKGROUP`, …) |
+
+Nguyên tắc:
+- Không còn ClickHouse ở đâu cả.
+- Không có `run_id`: mỗi lần chạy generator phải bắt đầu ở một ngày mô phỏng khác.
+- Trên AWS không dùng access key. Mọi container lấy credentials từ instance role.
+
+---
+
+## 1. Flink job (`real-time/flink-jobs`)
+- [ ] **Thêm dependency** `iceberg-flink-runtime-1.20` và `iceberg-aws-bundle` (Iceberg 1.7 trở lên, ghim version cụ thể). Shade vào jar, hoặc copy vào `/opt/flink/lib` trong image.
+- [ ] **Catalog dùng chung:** `GlueCatalog` + `S3FileIO`, warehouse và region đọc từ env (`WAREHOUSE`, `AWS_REGION`). Không cấu hình endpoint hay access key.
+- [ ] **`decision_transactions`:** thay `ClickHouseSink` ([DecisionAggregatorJob.java:100](../real-time/flink-jobs/decision-aggregator/src/main/java/com/frauddetection/aggregator/DecisionAggregatorJob.java#L100)) bằng `FlinkSink.forRowData(...)` ghi vào `fraud.decision_transactions`. Map `FraudDecision` sang 12 cột, timestamp ở UTC độ chính xác micro giây.
+- [ ] **`enriched_transactions`:** thay `ClickHouseSink.enriched()` bằng sink ghi `fraud.enriched_transactions`. **Thêm `produced_at`** (cột này dùng để phân vùng).
+- [ ] **`dlq_records`:** thay 2 `DlqClickHouseSink` bằng một sink Iceberg duy nhất ghi `fraud.dlq_records`. Giữ nguyên các sink ghi vào topic DLQ trên Kafka.
+- [ ] **`raw_transactions`:** thêm `KafkaSource` đọc topic `raw-transactions` (có nhãn), map sang schema `raw_transactions` rồi ghi `fraud.raw_transactions`. **Không nối nhánh này vào pipeline phát hiện gian lận.**
+- [ ] **Cấu hình chung cho mọi sink:** `distributionMode(HASH)`, `writeParallelism(1–2)`, `upsert(false)`.
+- [ ] **Checkpoint:** giữ chu kỳ 60 giây. Thử `EXACTLY_ONCE` (để không có bản trùng) và đo p99 so với `AT_LEAST_ONCE`.
+- [ ] **ModelLoader:** bỏ MinIO, đọc `s3://<bucket>/models/model_detection.json` bằng AWS SDK (instance role). Xoá `minioadmin`/`minioadmin123` trong `ml-scoring.properties`.
+- [ ] **Dọn dẹp:** xoá dependency JDBC của ClickHouse, các class `ClickHouseSink` và `DlqClickHouseSink`, biến `CLICKHOUSE_URL`.
+- [ ] **Test:** `RuleEngineTest` đang chờ quyết định BLOCK xuất hiện trong ClickHouse. Đổi sang đọc topic `fraud-alerts` (nối `FraudAlertSink`) hoặc Athena. Cách Athena sẽ cộng thêm độ trễ commit khoảng 60 giây vào kết quả đo.
+- [ ] *(Nên làm)* **Metric độ trễ cho Prometheus:** histogram `decided_at − kafka_at` trong `DecisionMerger`, để Grafana hiển thị độ trễ mà không cần SQL.
+- [ ] **Kiểm chứng:**
+  - `mvn test` xanh.
+  - Job chạy khoảng 2 phút thì `warehouse/fraud.db/*/data/` có file Parquet.
+  - Athena `SELECT count(*)` của cả 4 bảng đều lớn hơn 0.
+
+## 2. Image và cấu hình Flink (`real-time/infra/flink`, compose)
+- [ ] **Dockerfile:** thêm các jar Iceberg (nếu chưa shade), build `--platform linux/arm64`, push lên `fraud-detection/fraud-flink`.
+- [ ] **Jar của job phải có sẵn trên Flink khi máy khởi động**, vì `fresh_run` gọi `/jars` qua REST. Cách làm: cho script khởi động upload jar có sẵn trong image, hoặc cho `fresh_run` tự upload nếu thiếu.
+- [ ] **`FLINK_PROPERTIES`:**
+  - `state.checkpoints.dir: s3://<bucket>/flink/checkpoints`, `state.savepoints.dir: s3://<bucket>/flink/savepoints`.
+  - Bỏ `s3.endpoint`, `s3.path.style.access`, `s3.access-key`, `s3.secret-key`.
+  - `taskmanager.memory.process.size: 18g`, `jobmanager.memory.process.size: 2g`.
+
+## 3. Kafka
+- [ ] **Chạy 1 broker KRaft**, heap 2 GB.
+- [ ] **Hai listener:**
+  - `INTERNAL`: cho các container trên máy.
+  - `EXTERNAL` cổng `9094`: advertised là `${PUBLIC_IP}:9094` (đọc từ `/etc/fraud/instance.env`).
+- [ ] **`create-topics.sh` và `TOPICS` trong `fresh_run.py`:** thêm `raw-transactions`.
+- [ ] **Retention:** đặt `retention.ms=7200000` (2 giờ) cho `transactions` và `raw-transactions`, nếu không ổ 40 GB sẽ đầy trong lần chạy 24 giờ.
+
+## 4. Account pool và Redis
+- [ ] **`pool.py`:** khi seed thì ghi `s3://<bucket>/seed/accounts.parquet` và ghi đè bảng `fraud.accounts` bằng pyiceberg (`.overwrite()`). Chạy bằng profile `fraud-detection`. Role `local` hiện không có quyền ghi Glue/warehouse; nếu muốn dùng role này thì báo để mở thêm quyền.
+- [ ] **`read_accounts()` của generator:** đọc từ `seed/accounts.parquet` thay vì ClickHouse.
+- [ ] **`redis/scripts/load-accounts.sh`:** đọc từ `seed/accounts.parquet` thay vì ClickHouse. Cần một container nhỏ có Python + pyarrow + boto3 để ghi vào Redis.
+
+## 5. transaction-generator (chạy ở laptop)
+- [ ] **`KAFKA_BOOTSTRAP_SERVERS=<PUBLIC_IP>:9094`:** `up.sh stack` in ra IP này.
+- [ ] **`ground_truth_worker` ([main.py:74](../transaction-generator/src/main.py#L74)):** thay `insert_raw_transactions` (ClickHouse) bằng việc produce giao dịch kèm `is_fraud` và `fraud_pattern` lên topic `raw-transactions`.
+- [ ] **`fresh_run.py`:**
+  - `FLINK_URL=http://localhost:8081`, chạy qua `infra/scripts/tunnel.sh flink`.
+  - **Bỏ `truncate_results`**, vì Iceberg giữ mọi lần chạy.
+- [ ] **Ngày bắt đầu mô phỏng:** mỗi lần chạy dùng một ngày khác, không chồng lên lần trước (trong `settings.py`).
+- [ ] **Dọn dẹp:** bỏ `clickhouse-connect`, `CLICKHOUSE_HOST` và `src/infra/clickhouse.py`.
+- [ ] **Báo cáo `latency.py`, `fraud_eval.py`:**
+  - Chuyển sang Athena (`pyathena`, workgroup `fraud-detection`), cú pháp Trino.
+  - Lọc theo khoảng thời gian mô phỏng của lần chạy.
+  - Độ trễ chính tính bằng `decided_at − kafka_at`, vì `produced_at` lấy từ đồng hồ laptop và có cộng đường mạng.
+- [ ] **Model:** `aws s3 cp ml-training/data/model_detection.json s3://<bucket>/models/`.
+
+## 6. dlq-tool (`real-time/services/dlq-tool`)
+- [ ] **Ghi bản ghi bị drop:** [clickhouse.py](../real-time/services/dlq-tool/src/clickhouse.py) đang ghi vào ClickHouse `dlq_records`, và đây là nơi duy nhất lưu lại các bản ghi bị drop. Thay bằng append qua pyiceberg vào `fraud.dlq_records`. Commit phải xong **trước** khi commit offset, giống logic hiện tại ở [main.py:126](../real-time/services/dlq-tool/src/main.py#L126).
+- [ ] **Image:** build arm64, push lên `fraud-detection/dlq-tool`.
+
+## 7. Grafana
+- [ ] **`datasources.yaml`:**
+  - Bỏ ClickHouse.
+  - Thêm plugin `grafana-athena-datasource`: region `ap-southeast-1`, catalog `AwsDataCatalog`, database `fraud`, workgroup `fraud-detection`, auth mặc định (instance role).
+  - Giữ Prometheus `http://prometheus:9090`.
+- [ ] **Pipeline Health:** 4 panel độ trễ/thông lượng và alert "p99 > 1s" chuyển sang PromQL (cần metric ở mục 1). Panel "Top 20 Slowest" chuyển sang Athena.
+- [ ] **Fraud Detection, DLQ:** 12 truy vấn chuyển sang cú pháp Trino (`count(*)`, `approx_percentile`, `CASE`, `$__timeFilter` theo plugin Athena, bảng `fraud.dlq_records`). Alert "DLQ spike" sửa tương tự.
+- [ ] **Refresh:** cả hai dashboard đổi `refresh` từ `10s` sang `1m`.
+- [ ] **`infra-resources.json`:** bỏ các panel metric của ClickHouse.
+- [ ] **Mật khẩu admin:** lấy từ SSM `/fraud-detection/grafana-admin-password`.
+
+## 8. Dashboard
+**Tối ưu** (bắt buộc trước khi dùng Athena):
+- [ ] `sim_window()` và `/clock`: không quét toàn bảng nữa. Đọc min/max/count từ metadata của Iceberg (pyiceberg), tính một lần mỗi 60 giây rồi dùng chung.
+- [ ] `unscored` ([overview.py](../dashboard/BE/routes/overview.py)): giới hạn câu con theo khung thời gian, hoặc lấy số liệu từ metric của dlq-tool.
+- [ ] JOIN decision ⨝ raw: lọc khung thời gian ở **cả hai bảng** (`t.event_time` và `g.event_timestamp`).
+- [ ] `/transactions/{tx_id}`: truyền kèm `produced_at` để chỉ quét đúng 1 phân vùng giờ.
+- [ ] Khung mặc định là "7 ngày mô phỏng" thay cho "cả lần chạy".
+- [ ] Refresh của FE đổi từ 10.000 thành 60.000 ms ([App.jsx:44](../dashboard/FE/src/App.jsx#L44)). Thêm cache kết quả 60 giây trong BE.
+
+**Chuyển sang Athena:**
+- [ ] Thay `clickhouse.py` bằng client Athena (`pyathena`, workgroup `fraud-detection`). Tham số dạng `{name:Type}` đổi sang `?`.
+- [ ] Đổi cú pháp: `countIf` → `count_if`, `sumIf` → `sum(...) FILTER (WHERE ...)`, `toFloat64`/`toString` → `CAST`, `empty` → `IS NULL OR = ''`, `multiIf` → `CASE`, `toStartOfInterval` → `from_unixtime(floor(to_unixtime(t)/n)*n)`, `uniqExact` → `count(DISTINCT)`.
+- [ ] `WITH FILL` ([sql.py:14](../dashboard/BE/sql.py#L14)): sinh dãy mốc bằng `sequence()` + `UNNEST` rồi `LEFT JOIN`, hoặc điền chỗ trống trong Python.
+- [ ] Tên bảng: `fraud_detection.X` → `fraud.X`.
+
+**Đóng gói:**
+- [ ] Image arm64:
+  - `dashboard-be` (FastAPI).
+  - `dashboard-fe`: nginx phục vụ thư mục `dist/` và proxy `/api` sang BE, cổng 8080.
+- [ ] Push cả hai lên ECR.
+
+## 9. Docker compose cho AWS
+- [ ] Tạo compose riêng cho stack-node, chạy với `--env-file /etc/fraud/instance.env`. Image tự build lấy từ ECR.
+- [ ] **Giữ:** kafka, jobmanager, taskmanager, redis, redis-init, dlq-tool, prometheus, grafana, kafka-exporter, cadvisor, dashboard-be, dashboard-fe.
+- [ ] **Bỏ:** minio, minio-init, clickhouse. RedisInsight tuỳ bạn.
+- [ ] **Đưa compose và cấu hình lên máy:** gom vào một thư mục (ví dụ `real-time/infra/aws/`), gồm `docker-compose.yml` + các file cấu hình nó mount (prometheus, grafana, create-topics.sh…), và tuỳ chọn `start.sh` nếu cần thêm bước sau `compose up` (ví dụ upload jar Flink). Rồi chạy `infra/scripts/deploy.sh stack real-time/infra/aws`. Mỗi lần `up.sh stack`, máy tự tải thư mục này về `/opt/fraud` và khởi động. Sửa cấu hình khi máy đang chạy: `deploy.sh stack <dir> --apply`.
+
+## 10. Chạy thử và benchmark
+- [ ] `infra/scripts/up.sh stack --hours 2` (Spot).
+- [ ] Trên máy: `docker compose up -d`, upload jar Flink. Trên laptop: `tunnel.sh flink`, chạy generator (`fresh_run` sẽ submit job).
+- [ ] **Chạy thử thang tải 1 giờ.** Kiểm tra:
+  - CPU stack-node dưới 85%.
+  - p99 của `decided_at − kafka_at`.
+  - Consumer lag không tăng liên tục.
+  - Athena đếm được số dòng ở cả 4 bảng.
+  - Dashboard và Grafana hiển thị đúng.
+- [ ] `infra/scripts/down.sh`.
+- [ ] **Benchmark 24 giờ:** `up.sh stack --hours 26 --on-demand`.
+
+## 11. Dọn dẹp repo
+- [ ] Bỏ `real-time/infra/clickhouse/`, MinIO trong compose, các lệnh truncate ClickHouse trong `scripts/stop-all.sh` và `infra/reset.sh`, `make redis-load` (nếu đã đổi cách nạp).
+- [ ] `benchmarks/metrics_collector.py` chuyển sang Athena.
+- [ ] Cập nhật README và `docs/architecture/*` của `real-time/` và `dashboard/`, cùng `aws_services.docx` (đang ghi ClickHouse).

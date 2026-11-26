@@ -43,6 +43,12 @@
             <artifactId>xgboost4j_2.12</artifactId>
         </dependency>
 
+        <!-- Redis client — account profiles (feature store) for the ML features -->
+        <dependency>
+            <groupId>redis.clients</groupId>
+            <artifactId>jedis</artifactId>
+        </dependency>
+
         <!-- MinIO client — model downloaded from object storage at job startup -->
         <dependency>
             <groupId>io.minio</groupId>

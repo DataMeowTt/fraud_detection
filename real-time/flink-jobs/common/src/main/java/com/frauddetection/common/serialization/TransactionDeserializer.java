@@ -73,7 +73,7 @@ public class TransactionDeserializer implements KafkaRecordDeserializationSchema
 
         // both are parsed with Instant.parse downstream (watermarks, CEP, sink); reject them here instead of failing the job
         try {
-            Instant.parse(tx.simulationTimestamp);
+            Instant.parse(tx.eventTimestamp);
             Instant.parse(tx.producedAt);
         } catch (DateTimeParseException e) {
             out.collect(Either.Right(DlqRecord.fromKafka(record, ErrorType.SCHEMA_VIOLATION,
@@ -82,6 +82,8 @@ public class TransactionDeserializer implements KafkaRecordDeserializationSchema
         }
 
         tx.replayAttempt = DlqRecord.attemptOf(record);
+        tx.warmup = record.headers().lastHeader(Transaction.WARMUP_HEADER) != null;
+        tx.kafkaAt = record.timestamp() >= 0 ? Instant.ofEpochMilli(record.timestamp()).toString() : null;
         out.collect(Either.Left(tx));
     }
 

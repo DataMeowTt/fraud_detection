@@ -15,19 +15,36 @@
     },
     "field": {
       "type": "string",
-      "enum": ["amount", "source_account_id", "target_account_id"]
+      "description": "Dot path into the transaction payload",
+      "enum": [
+        "amount",
+        "txn_type",
+        "channel",
+        "counterparty_type",
+        "is_new_device",
+        "is_jailbroken",
+        "ip_prefix",
+        "source_account.source_account_id",
+        "source_account.card_type",
+        "target_account.target_account_id",
+        "target_account.merchant_id",
+        "target_account.mcc",
+        "behavior.session_duration",
+        "behavior.failed_login_count",
+        "behavior.failed_pin_count"
+      ]
     },
     "operator": {
       "type": "string",
       "enum": ["GT", "GTE", "LT", "LTE", "EQ", "NEQ"]
     },
     "threshold": {
-      "type": "integer",
-      "description": "Used when field=amount"
+      "type": "number",
+      "description": "Used for numeric fields"
     },
     "value": {
       "type": "string",
-      "description": "Used when field=source_account_id or target_account_id"
+      "description": "Used for text fields (EQ/NEQ only); \"true\"/\"false\" for is_new_device / is_jailbroken"
     },
     "action": {
       "type": "string",

@@ -44,14 +44,14 @@ public class ImpossibleTravelPattern implements CepPattern {
 
     @Override
     public boolean matches(Transaction tx) throws Exception {
-        long eventTimeMs = Instant.parse(tx.simulationTimestamp).toEpochMilli();
+        long eventTimeMs = Instant.parse(tx.eventTimestamp).toEpochMilli();
         Tuple3<Long, Double, Double> last = lastLocation.value();
-        lastLocation.update(Tuple3.of(eventTimeMs, tx.location.lat, tx.location.lon));
+        lastLocation.update(Tuple3.of(eventTimeMs, tx.gpsLat, tx.gpsLon));
 
         if (last == null) {
             return false;
         }
-        double distanceKm = GeoUtils.haversineKm(last.f1, last.f2, tx.location.lat, tx.location.lon);
+        double distanceKm = GeoUtils.haversineKm(last.f1, last.f2, tx.gpsLat, tx.gpsLon);
         if (distanceKm < minDistanceKm) {
             return false;
         }

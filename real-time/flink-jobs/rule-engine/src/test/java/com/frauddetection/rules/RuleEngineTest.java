@@ -113,7 +113,7 @@ class RuleEngineTest {
     private static Instant sendBlockRule(KafkaProducer<String, String> producer, String accountId) throws Exception {
         FraudRule rule = new FraudRule();
         rule.ruleId   = "RULE_LATENCY_TEST_" + accountId + "_" + UUID.randomUUID();
-        rule.field    = "source_account_id";
+        rule.field    = "source_account.source_account_id";
         rule.operator = "EQ";
         rule.value    = accountId;
         rule.action   = "BLOCK";
@@ -127,32 +127,31 @@ class RuleEngineTest {
     private static void sendTransactions(KafkaProducer<String, String> producer, String accountId, int count) {
         for (int i = 0; i < count; i++) {
             Transaction tx = new Transaction();
-            tx.txId                = "tx_" + UUID.randomUUID().toString().replace("-", "");
-            tx.producedAt          = Instant.now().toString();
-            tx.simulationTimestamp = tx.producedAt;
-            tx.sourceAccountId     = accountId;
-            tx.targetAccountId     = "ACC_00001";
-            tx.amount              = 100_000;
-            tx.channel             = "MOBILE_BANKING";
-            tx.paymentMethod       = "NAPAS_247";
+            tx.txId             = "tx_" + UUID.randomUUID().toString().replace("-", "");
+            tx.producedAt       = Instant.now().toString();
+            tx.eventTimestamp   = tx.producedAt;
+            tx.amount           = 100_000;
+            tx.txnType          = "TRANSFER";
+            tx.channel          = "MOBILE";
+            tx.counterpartyType = "P2P";
 
-            tx.location = new Transaction.Location();
-            tx.location.lat       = 21.0285;
-            tx.location.lon       = 105.8542;
-            tx.location.ipAddress = "14.232.208.1";
+            tx.sourceAccount = new Transaction.SourceAccount();
+            tx.sourceAccount.sourceAccountId      = accountId;
+            tx.sourceAccount.cardType             = "Debit";
 
-            tx.device = new Transaction.Device();
-            tx.device.deviceId           = "dev_android_" + accountId;
-            tx.device.osVersion          = "Android 14";
-            tx.device.isRootedJailbroken = false;
+            tx.targetAccount = new Transaction.TargetAccount();
+            tx.targetAccount.targetAccountId  = "ACC_00001";
 
-            tx.behavioralRaw = new Transaction.BehavioralRaw();
-            tx.behavioralRaw.pinRetryCount      = 0;
-            tx.behavioralRaw.sessionDurationSec = 5.0;
+            tx.gpsLat   = 21.0285;
+            tx.gpsLon   = 105.8542;
+            tx.ipPrefix = "14.232.208";
+
+            tx.behavior = new Transaction.Behavior();
+            tx.behavior.sessionDuration = 30.0;
 
             try {
                 String payload = MAPPER.writeValueAsString(tx);
-                producer.send(new ProducerRecord<>("transactions", tx.sourceAccountId, payload));
+                producer.send(new ProducerRecord<>("transactions", tx.sourceAccountId(), payload));
             } catch (Exception e) {
                 throw new RuntimeException("Failed to serialize/send transaction " + tx.txId, e);
             }
@@ -162,7 +161,7 @@ class RuleEngineTest {
     private static Instant waitForFirstBlockDecision(String accountId, Instant sentAfter) throws Exception {
         String sql = """
                 SELECT decided_at
-                FROM fraud_detection.transactions
+                FROM fraud_detection.decision_transactions
                 WHERE source_account_id = ?
                   AND decision = 'BLOCK'
                   AND produced_at >= ?
