@@ -1,17 +1,18 @@
 apiVersion: 1
 
 datasources:
-  - name: ClickHouse
-    type: grafana-clickhouse-datasource
-    uid: DS_CLICKHOUSE
+  # Iceberg tables (Glue database "fraud") through Athena; credentials: the instance role (AWS SDK default chain)
+  - name: Athena
+    type: grafana-athena-datasource
+    uid: DS_ATHENA
     isDefault: true
     editable: true
     jsonData:
-      server: clickhouse
-      port: 9000
-      username: default
-      defaultDatabase: fraud_detection
-      protocol: native
+      authType: default
+      defaultRegion: ap-southeast-1
+      catalog: AwsDataCatalog
+      database: fraud
+      workgroup: fraud-detection
 
   - name: Prometheus
     type: prometheus

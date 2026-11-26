@@ -183,6 +183,27 @@ services:
       - jobmanager
     restart: on-failure
 
+  # Admin password: SSM /fraud-detection/grafana-admin-password, written to ./secrets by start.sh
+  grafana:
+    image: grafana/grafana:11.6.0
+    container_name: grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana-admin-password
+      GF_INSTALL_PLUGINS: grafana-athena-datasource
+      AWS_REGION: ${AWS_REGION}
+    volumes:
+      - grafana-storage:/var/lib/grafana
+      - ./secrets/grafana-admin-password:/run/secrets/grafana-admin-password:ro
+      - ./grafana/provisioning/datasources.yaml:/etc/grafana/provisioning/datasources/datasources.yaml:ro
+      - ./grafana/provisioning/dashboards.yaml:/etc/grafana/provisioning/dashboards/dashboards.yaml:ro
+      - ./grafana/provisioning/alerting:/etc/grafana/provisioning/alerting:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    restart: unless-stopped
+
 volumes:
   kafka-data:
   redis-data:
+  grafana-storage:

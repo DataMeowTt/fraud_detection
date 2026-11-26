@@ -3,13 +3,13 @@
   "uid": "fraud-dlq",
   "schemaVersion": 38,
   "version": 1,
-  "refresh": "10s",
+  "refresh": "1m",
   "time": {
     "from": "now-1h",
     "to": "now"
   },
   "timezone": "utc",
-  "tags": ["fraud", "clickhouse", "dlq"],
+  "tags": ["fraud", "athena", "dlq"],
   "panels": [
     {
       "id": 1,
@@ -17,13 +17,12 @@
       "description": "Transactions that failed on their original send (attempt = 0). Failures of dlq-tool replays are not counted again.",
       "type": "stat",
       "gridPos": {"h": 4, "w": 6, "x": 0, "y": 0},
-      "datasource": {"type": "grafana-clickhouse-datasource", "uid": "DS_CLICKHOUSE"},
+      "datasource": {"type": "grafana-athena-datasource", "uid": "DS_ATHENA"},
       "targets": [
         {
           "refId": "A",
-          "queryType": "sql",
           "format": 1,
-          "rawSql": "SELECT count() AS DLQ FROM fraud_detection.dlq_records WHERE dlq_topic = 'transactions-dlq' AND attempt = 0 AND $__timeFilter(failed_at)"
+          "rawSQL": "SELECT count(*) AS \"DLQ\" FROM fraud.dlq_records WHERE dlq_topic = 'transactions-dlq' AND attempt = 0 AND $__timeFilter(failed_at)", "connectionArgs": {"region": "__default", "catalog": "__default", "database": "__default"}
         }
       ],
       "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background", "textMode": "auto"},
@@ -39,13 +38,12 @@
       "title": "DLQ Ratio (% of transactions)",
       "type": "stat",
       "gridPos": {"h": 4, "w": 6, "x": 6, "y": 0},
-      "datasource": {"type": "grafana-clickhouse-datasource", "uid": "DS_CLICKHOUSE"},
+      "datasource": {"type": "grafana-athena-datasource", "uid": "DS_ATHENA"},
       "targets": [
         {
           "refId": "A",
-          "queryType": "sql",
           "format": 1,
-          "rawSql": "SELECT round(100 * dlq / nullIf(dlq + decided, 0), 3) AS DLQRatio FROM (SELECT (SELECT count() FROM fraud_detection.dlq_records WHERE dlq_topic = 'transactions-dlq' AND attempt = 0 AND $__timeFilter(failed_at)) AS dlq, (SELECT count() FROM fraud_detection.decision_transactions WHERE $__timeFilter(produced_at)) AS decided)"
+          "rawSQL": "SELECT round(100.0 * dlq / nullif(dlq + decided, 0), 3) AS \"DLQRatio\" FROM (SELECT (SELECT count(*) FROM fraud.dlq_records WHERE dlq_topic = 'transactions-dlq' AND attempt = 0 AND $__timeFilter(failed_at)) AS dlq, (SELECT count(*) FROM fraud.decision_transactions WHERE $__timeFilter(produced_at)) AS decided)", "connectionArgs": {"region": "__default", "catalog": "__default", "database": "__default"}
         }
       ],
       "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background", "textMode": "auto"},
@@ -62,13 +60,12 @@
       "title": "Rule Updates in DLQ",
       "type": "stat",
       "gridPos": {"h": 4, "w": 6, "x": 12, "y": 0},
-      "datasource": {"type": "grafana-clickhouse-datasource", "uid": "DS_CLICKHOUSE"},
+      "datasource": {"type": "grafana-athena-datasource", "uid": "DS_ATHENA"},
       "targets": [
         {
           "refId": "A",
-          "queryType": "sql",
           "format": 1,
-          "rawSql": "SELECT count() AS RulesDLQ FROM fraud_detection.dlq_records WHERE dlq_topic = 'rules-updates-dlq' AND $__timeFilter(failed_at)"
+          "rawSQL": "SELECT count(*) AS \"RulesDLQ\" FROM fraud.dlq_records WHERE dlq_topic = 'rules-updates-dlq' AND $__timeFilter(failed_at)", "connectionArgs": {"region": "__default", "catalog": "__default", "database": "__default"}
         }
       ],
       "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background", "textMode": "auto"},
@@ -82,16 +79,15 @@
     {
       "id": 4,
       "title": "Dropped by dlq-tool",
-      "description": "Records dlq-tool gave up on: still invalid after its fixes, or failed 3 replays. Not sent anywhere; stored in ClickHouse with dlq_topic = 'transactions-dlq-parked'.",
+      "description": "Records dlq-tool gave up on: still invalid after its fixes, or failed 3 replays. Not sent anywhere; stored in Iceberg fraud.dlq_records with dlq_topic = 'transactions-dlq-parked'.",
       "type": "stat",
       "gridPos": {"h": 4, "w": 6, "x": 18, "y": 0},
-      "datasource": {"type": "grafana-clickhouse-datasource", "uid": "DS_CLICKHOUSE"},
+      "datasource": {"type": "grafana-athena-datasource", "uid": "DS_ATHENA"},
       "targets": [
         {
           "refId": "A",
-          "queryType": "sql",
           "format": 1,
-          "rawSql": "SELECT count() AS Parked FROM fraud_detection.dlq_records WHERE dlq_topic = 'transactions-dlq-parked' AND $__timeFilter(failed_at)"
+          "rawSQL": "SELECT count(*) AS \"Parked\" FROM fraud.dlq_records WHERE dlq_topic = 'transactions-dlq-parked' AND $__timeFilter(failed_at)", "connectionArgs": {"region": "__default", "catalog": "__default", "database": "__default"}
         }
       ],
       "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background", "textMode": "auto"},
@@ -107,13 +103,12 @@
       "title": "DLQ Records per Minute by Error Type",
       "type": "timeseries",
       "gridPos": {"h": 8, "w": 24, "x": 0, "y": 4},
-      "datasource": {"type": "grafana-clickhouse-datasource", "uid": "DS_CLICKHOUSE"},
+      "datasource": {"type": "grafana-athena-datasource", "uid": "DS_ATHENA"},
       "targets": [
         {
           "refId": "A",
-          "queryType": "sql",
           "format": 0,
-          "rawSql": "SELECT toStartOfMinute(failed_at) AS time, error_type, count() AS records FROM fraud_detection.dlq_records WHERE dlq_topic != 'transactions-dlq-parked' AND $__timeFilter(failed_at) GROUP BY time, error_type ORDER BY time"
+          "rawSQL": "SELECT from_unixtime(floor(to_unixtime(failed_at) / 60) * 60) AS time, error_type, count(*) AS records FROM fraud.dlq_records WHERE dlq_topic != 'transactions-dlq-parked' AND $__timeFilter(failed_at) GROUP BY 1, 2 ORDER BY 1", "connectionArgs": {"region": "__default", "catalog": "__default", "database": "__default"}
         }
       ],
       "fieldConfig": {"defaults": {"unit": "short", "custom": {"drawStyle": "bars", "fillOpacity": 60, "stacking": {"mode": "normal"}}}},
@@ -124,13 +119,12 @@
       "title": "Breakdown by Topic / Stage / Error Type",
       "type": "table",
       "gridPos": {"h": 8, "w": 10, "x": 0, "y": 12},
-      "datasource": {"type": "grafana-clickhouse-datasource", "uid": "DS_CLICKHOUSE"},
+      "datasource": {"type": "grafana-athena-datasource", "uid": "DS_ATHENA"},
       "targets": [
         {
           "refId": "A",
-          "queryType": "sql",
           "format": 1,
-          "rawSql": "SELECT dlq_topic, stage, error_type, count() AS records, max(attempt) AS max_attempt FROM fraud_detection.dlq_records WHERE $__timeFilter(failed_at) GROUP BY dlq_topic, stage, error_type ORDER BY records DESC"
+          "rawSQL": "SELECT dlq_topic, stage, error_type, count(*) AS records, max(attempt) AS max_attempt FROM fraud.dlq_records WHERE $__timeFilter(failed_at) GROUP BY 1, 2, 3 ORDER BY records DESC", "connectionArgs": {"region": "__default", "catalog": "__default", "database": "__default"}
         }
       ],
       "options": {"footer": {"show": false}}
@@ -140,13 +134,12 @@
       "title": "Top Error Messages",
       "type": "table",
       "gridPos": {"h": 8, "w": 14, "x": 10, "y": 12},
-      "datasource": {"type": "grafana-clickhouse-datasource", "uid": "DS_CLICKHOUSE"},
+      "datasource": {"type": "grafana-athena-datasource", "uid": "DS_ATHENA"},
       "targets": [
         {
           "refId": "A",
-          "queryType": "sql",
           "format": 1,
-          "rawSql": "SELECT error_type, substring(error_message, 1, 160) AS message, count() AS records, max(failed_at) AS last_seen FROM fraud_detection.dlq_records WHERE dlq_topic != 'transactions-dlq-parked' AND $__timeFilter(failed_at) GROUP BY error_type, message ORDER BY records DESC LIMIT 20"
+          "rawSQL": "SELECT error_type, substr(error_message, 1, 160) AS message, count(*) AS records, max(failed_at) AS last_seen FROM fraud.dlq_records WHERE dlq_topic != 'transactions-dlq-parked' AND $__timeFilter(failed_at) GROUP BY 1, 2 ORDER BY records DESC LIMIT 20", "connectionArgs": {"region": "__default", "catalog": "__default", "database": "__default"}
         }
       ],
       "options": {"footer": {"show": false}}
@@ -156,22 +149,21 @@
       "title": "Latest DLQ Records",
       "type": "table",
       "gridPos": {"h": 10, "w": 24, "x": 0, "y": 20},
-      "datasource": {"type": "grafana-clickhouse-datasource", "uid": "DS_CLICKHOUSE"},
+      "datasource": {"type": "grafana-athena-datasource", "uid": "DS_ATHENA"},
       "targets": [
         {
           "refId": "A",
-          "queryType": "sql",
           "format": 1,
-          "rawSql": "SELECT failed_at, dlq_topic, stage, error_type, tx_id, attempt, substring(error_message, 1, 120) AS error, substring(raw_payload, 1, 200) AS payload FROM fraud_detection.dlq_records WHERE $__timeFilter(failed_at) ORDER BY failed_at DESC LIMIT 100"
+          "rawSQL": "SELECT failed_at, dlq_topic, stage, error_type, tx_id, attempt, substr(error_message, 1, 120) AS error, substr(raw_payload, 1, 200) AS payload FROM fraud.dlq_records WHERE $__timeFilter(failed_at) ORDER BY failed_at DESC LIMIT 100", "connectionArgs": {"region": "__default", "catalog": "__default", "database": "__default"}
         }
       ],
       "options": {"footer": {"show": false}}
     },
     {"id": 100, "type": "row", "title": "dlq-tool (automatic replay)", "collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 30}, "panels": []},
-    {"id": 101, "title": "Recovered by Replay", "type": "stat", "gridPos": {"h": 4, "w": 6, "x": 0, "y": 31}, "datasource": {"type": "grafana-clickhouse-datasource", "uid": "DS_CLICKHOUSE"}, "targets": [{"refId": "A", "queryType": "sql", "format": 1, "editorType": "sql", "rawSql": "SELECT countIf(tx_id IN (SELECT tx_id FROM fraud_detection.decision_transactions)) AS recovered FROM fraud_detection.dlq_records WHERE dlq_topic = 'transactions-dlq' AND attempt = 0 AND $__timeFilter(failed_at)"}], "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background", "textMode": "auto", "graphMode": "none"}, "fieldConfig": {"defaults": {"unit": "short", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]}}, "overrides": []}, "description": "Transactions that failed on their original send and were later decided by Flink after a dlq-tool replay."},
-    {"id": 102, "title": "Recovery Rate", "type": "stat", "gridPos": {"h": 4, "w": 6, "x": 6, "y": 31}, "datasource": {"type": "grafana-clickhouse-datasource", "uid": "DS_CLICKHOUSE"}, "targets": [{"refId": "A", "queryType": "sql", "format": 1, "editorType": "sql", "rawSql": "SELECT round(100 * countIf(tx_id IN (SELECT tx_id FROM fraud_detection.decision_transactions)) / nullIf(count(), 0), 1) AS rate FROM fraud_detection.dlq_records WHERE dlq_topic = 'transactions-dlq' AND attempt = 0 AND $__timeFilter(failed_at)"}], "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background", "textMode": "auto", "graphMode": "none"}, "fieldConfig": {"defaults": {"unit": "percent", "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "yellow", "value": 50}, {"color": "green", "value": 90}]}}, "overrides": []}},
+    {"id": 101, "title": "Recovered by Replay", "type": "stat", "gridPos": {"h": 4, "w": 6, "x": 0, "y": 31}, "datasource": {"type": "grafana-athena-datasource", "uid": "DS_ATHENA"}, "targets": [{"refId": "A", "format": 1, "rawSQL": "SELECT count(r.tx_id) AS recovered FROM fraud.dlq_records d LEFT JOIN (SELECT DISTINCT tx_id FROM fraud.decision_transactions WHERE $__timeFilter(produced_at)) r ON d.tx_id = r.tx_id WHERE d.dlq_topic = 'transactions-dlq' AND d.attempt = 0 AND $__timeFilter(d.failed_at)", "connectionArgs": {"region": "__default", "catalog": "__default", "database": "__default"}}], "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background", "textMode": "auto", "graphMode": "none"}, "fieldConfig": {"defaults": {"unit": "short", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]}}, "overrides": []}, "description": "Transactions that failed on their original send and were later decided by Flink after a dlq-tool replay."},
+    {"id": 102, "title": "Recovery Rate", "type": "stat", "gridPos": {"h": 4, "w": 6, "x": 6, "y": 31}, "datasource": {"type": "grafana-athena-datasource", "uid": "DS_ATHENA"}, "targets": [{"refId": "A", "format": 1, "rawSQL": "SELECT round(100.0 * count(r.tx_id) / nullif(count(*), 0), 1) AS rate FROM fraud.dlq_records d LEFT JOIN (SELECT DISTINCT tx_id FROM fraud.decision_transactions WHERE $__timeFilter(produced_at)) r ON d.tx_id = r.tx_id WHERE d.dlq_topic = 'transactions-dlq' AND d.attempt = 0 AND $__timeFilter(d.failed_at)", "connectionArgs": {"region": "__default", "catalog": "__default", "database": "__default"}}], "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background", "textMode": "auto", "graphMode": "none"}, "fieldConfig": {"defaults": {"unit": "percent", "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "yellow", "value": 50}, {"color": "green", "value": 90}]}}, "overrides": []}},
     {"id": 103, "title": "dlq-tool Lag", "type": "stat", "gridPos": {"h": 4, "w": 6, "x": 12, "y": 31}, "datasource": {"type": "prometheus", "uid": "DS_PROMETHEUS"}, "targets": [{"refId": "A", "expr": "sum(kafka_consumergroup_lag{consumergroup=\"dlq-tool\"})", "legendFormat": "", "instant": true}], "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background", "textMode": "auto", "graphMode": "none"}, "fieldConfig": {"defaults": {"unit": "short", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 100}]}}, "overrides": []}, "description": "Records in transactions-dlq not yet handled by the dlq-tool service (needs kafka-exporter)."},
-    {"id": 104, "title": "Replays That Failed Again", "type": "stat", "gridPos": {"h": 4, "w": 6, "x": 18, "y": 31}, "datasource": {"type": "grafana-clickhouse-datasource", "uid": "DS_CLICKHOUSE"}, "targets": [{"refId": "A", "queryType": "sql", "format": 1, "editorType": "sql", "rawSql": "SELECT count() FROM fraud_detection.dlq_records WHERE dlq_topic = 'transactions-dlq' AND attempt > 0 AND $__timeFilter(failed_at)"}], "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background", "textMode": "auto", "graphMode": "none"}, "fieldConfig": {"defaults": {"unit": "short", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}}, "overrides": []}},
-    {"id": 105, "title": "Replay Outcomes per Minute", "type": "timeseries", "gridPos": {"h": 8, "w": 24, "x": 0, "y": 35}, "datasource": {"type": "grafana-clickhouse-datasource", "uid": "DS_CLICKHOUSE"}, "targets": [{"refId": "A", "queryType": "sql", "format": 0, "editorType": "sql", "rawSql": "SELECT toStartOfMinute(failed_at) AS time, countIf(dlq_topic = 'transactions-dlq' AND attempt = 0) AS \"new failures\", countIf(dlq_topic = 'transactions-dlq' AND attempt > 0) AS \"failed again after replay\", countIf(dlq_topic = 'transactions-dlq-parked') AS \"dropped by dlq-tool\" FROM fraud_detection.dlq_records WHERE $__timeFilter(failed_at) GROUP BY time ORDER BY time"}], "fieldConfig": {"defaults": {"unit": "short", "custom": {"lineWidth": 2, "fillOpacity": 80, "showPoints": "never", "stacking": {"mode": "normal"}, "drawStyle": "bars"}, "color": {"mode": "palette-classic"}, "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]}}, "overrides": []}, "options": {"tooltip": {"mode": "multi"}, "legend": {"displayMode": "list", "placement": "bottom"}}}
+    {"id": 104, "title": "Replays That Failed Again", "type": "stat", "gridPos": {"h": 4, "w": 6, "x": 18, "y": 31}, "datasource": {"type": "grafana-athena-datasource", "uid": "DS_ATHENA"}, "targets": [{"refId": "A", "format": 1, "rawSQL": "SELECT count(*) AS failed_again FROM fraud.dlq_records WHERE dlq_topic = 'transactions-dlq' AND attempt > 0 AND $__timeFilter(failed_at)", "connectionArgs": {"region": "__default", "catalog": "__default", "database": "__default"}}], "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background", "textMode": "auto", "graphMode": "none"}, "fieldConfig": {"defaults": {"unit": "short", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}}, "overrides": []}},
+    {"id": 105, "title": "Replay Outcomes per Minute", "type": "timeseries", "gridPos": {"h": 8, "w": 24, "x": 0, "y": 35}, "datasource": {"type": "grafana-athena-datasource", "uid": "DS_ATHENA"}, "targets": [{"refId": "A", "format": 0, "rawSQL": "SELECT from_unixtime(floor(to_unixtime(failed_at) / 60) * 60) AS time, count_if(dlq_topic = 'transactions-dlq' AND attempt = 0) AS \"new failures\", count_if(dlq_topic = 'transactions-dlq' AND attempt > 0) AS \"failed again after replay\", count_if(dlq_topic = 'transactions-dlq-parked') AS \"dropped by dlq-tool\" FROM fraud.dlq_records WHERE $__timeFilter(failed_at) GROUP BY 1 ORDER BY 1", "connectionArgs": {"region": "__default", "catalog": "__default", "database": "__default"}}], "fieldConfig": {"defaults": {"unit": "short", "custom": {"lineWidth": 2, "fillOpacity": 80, "showPoints": "never", "stacking": {"mode": "normal"}, "drawStyle": "bars"}, "color": {"mode": "palette-classic"}, "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]}}, "overrides": []}, "options": {"tooltip": {"mode": "multi"}, "legend": {"displayMode": "list", "placement": "bottom"}}}
   ]
 }

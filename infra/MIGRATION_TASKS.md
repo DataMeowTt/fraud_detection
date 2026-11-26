@@ -103,15 +103,19 @@ Nguyên tắc:
   > Đã build arm64 local (`infra/scripts/build-images.sh dlq-tool`), import được pyiceberg 0.9.1 / pyarrow 19. **Chưa push** (chờ bạn duyệt): `AWS_PROFILE=fraud-detection infra/scripts/build-images.sh --push dlq-tool`.
 
 ## 7. Grafana
-- [ ] **`datasources.yaml`:**
+- [x] **`datasources.yaml`:**
   - Bỏ ClickHouse.
   - Thêm plugin `grafana-athena-datasource`: region `ap-southeast-1`, catalog `AwsDataCatalog`, database `fraud`, workgroup `fraud-detection`, auth mặc định (instance role).
   - Giữ Prometheus `http://prometheus:9090`.
-- [ ] **Pipeline Health:** 4 panel độ trễ/thông lượng và alert "p99 > 1s" chuyển sang PromQL (cần metric ở mục 1). Panel "Top 20 Slowest" chuyển sang Athena.
-- [ ] **Fraud Detection, DLQ:** 12 truy vấn chuyển sang cú pháp Trino (`count(*)`, `approx_percentile`, `CASE`, `$__timeFilter` theo plugin Athena, bảng `fraud.dlq_records`). Alert "DLQ spike" sửa tương tự.
-- [ ] **Refresh:** cả hai dashboard đổi `refresh` từ `10s` sang `1m`.
-- [ ] **`infra-resources.json`:** bỏ các panel metric của ClickHouse.
-- [ ] **Mật khẩu admin:** lấy từ SSM `/fraud-detection/grafana-admin-password`.
+  > Grafana `11.6.0` trong compose AWS, cài `grafana-athena-datasource` (bản 3.4.2 lúc thử). Đã chạy thử local: provisioning đủ 2 datasource, 4 dashboard, 6 alert, không lỗi. Truy vấn Athena chưa chạy thật (cần instance role + dữ liệu, mục 10).
+- [x] **Pipeline Health:** 4 panel độ trễ/thông lượng và alert "p99 > 1s" chuyển sang PromQL (cần metric ở mục 1). Panel "Top 20 Slowest" chuyển sang Athena.
+  > P99 và "Decision Latency Percentiles" (p50/p95/p99/p99.9; histogram của Flink không xuất `max`) đọc `decisionLatencyMs`, lấy subtask tệ nhất. Throughput: in = `rate(kafka_topic_partition_current_offset{topic="transactions"})` (kafka-exporter), out = `numRecordsOutPerSecond` của `decision-merger`. Độ trễ giờ là `kafka_at → decided_at`. "Top 20 Slowest" dùng Athena, cũng tính theo `kafka_at`.
+- [x] **Fraud Detection, DLQ:** 12 truy vấn chuyển sang cú pháp Trino (`count(*)`, `approx_percentile`, `CASE`, `$__timeFilter` theo plugin Athena, bảng `fraud.dlq_records`). Alert "DLQ spike" sửa tương tự.
+  > Nhóm theo phút bằng `from_unixtime(floor(to_unixtime(failed_at)/60)*60)`. "Recovered"/"Recovery Rate" đổi `IN (subquery)` thành `LEFT JOIN` với các `tx_id` được quyết định trong cùng khung thời gian (lọc `produced_at` để không quét cả bảng). Alert "DLQ spike" chạy Athena mỗi phút (mỗi lần tính tối thiểu 10 MB, khoảng $0.07/ngày khi Grafana chạy).
+- [x] **Refresh:** cả hai dashboard đổi `refresh` từ `10s` sang `1m`.
+- [x] **`infra-resources.json`:** bỏ các panel metric của ClickHouse.
+- [x] **Mật khẩu admin:** lấy từ SSM `/fraud-detection/grafana-admin-password`.
+  > `real-time/infra/aws/start.sh` (fraud-deploy chạy nó thay cho `compose up`) đọc SSM ghi ra `secrets/grafana-admin-password`, Grafana đọc qua `GF_SECURITY_ADMIN_PASSWORD__FILE`. Role stack đã có `ssm:GetParameter` trên `/fraud-detection/*`.
 
 ## 8. Dashboard
 **Tối ưu** (bắt buộc trước khi dùng Athena):

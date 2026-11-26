@@ -84,28 +84,19 @@ groups:
               conditions: [{evaluator: {type: gt, params: [0]}}]
 
       - uid: p99-latency-high
-        title: End-to-end p99 latency above 1s
+        title: Decision p99 latency above 1s
         condition: C
         for: 2m
         noDataState: OK
         execErrState: Error
         labels: {severity: warning}
         annotations:
-          summary: p99 of produced_at → decided_at over the last 5 minutes is above 1000 ms.
+          summary: p99 of kafka_at → decided_at (worst Flink subtask, its last 10,000 decisions) is above 1000 ms.
         data:
           - refId: A
             relativeTimeRange: {from: 300, to: 0}
-            datasourceUid: DS_CLICKHOUSE
-            model:
-              refId: A
-              queryType: sql
-              editorType: sql
-              format: 1
-              rawSql: >-
-                SELECT toFloat64(quantile(0.99)(dateDiff('millisecond', produced_at, decided_at))) AS p99
-                FROM fraud_detection.decision_transactions
-                WHERE produced_at >= now() - INTERVAL 5 MINUTE
-                HAVING count() > 0
+            datasourceUid: DS_PROMETHEUS
+            model: {refId: A, expr: "max(flink_taskmanager_job_task_operator_decisionLatencyMs{quantile=\"0.99\"})", instant: true}
           - refId: B
             datasourceUid: __expr__
             model: {refId: B, type: reduce, expression: A, reducer: last}
@@ -130,21 +121,22 @@ groups:
         execErrState: Error
         labels: {severity: warning}
         annotations:
-          summary: More than 50 transactions failed (original send) in the last 5 minutes — check the DLQ dashboard.
+          summary: >-
+            More than 50 transactions failed (original send) in the last 5 minutes — check the DLQ dashboard.
+            Athena sees DLQ rows after Flink's next checkpoint (~60s).
         data:
           - refId: A
             relativeTimeRange: {from: 300, to: 0}
-            datasourceUid: DS_CLICKHOUSE
+            datasourceUid: DS_ATHENA
             model:
               refId: A
-              queryType: sql
-              editorType: sql
               format: 1
-              rawSql: >-
-                SELECT toFloat64(count()) AS failed
-                FROM fraud_detection.dlq_records
+              connectionArgs: {region: __default, catalog: __default, database: __default}
+              rawSQL: >-
+                SELECT CAST(count(*) AS double) AS failed
+                FROM fraud.dlq_records
                 WHERE dlq_topic = 'transactions-dlq' AND attempt = 0
-                  AND failed_at >= now() - INTERVAL 5 MINUTE
+                  AND failed_at >= current_timestamp - INTERVAL '5' MINUTE
           - refId: B
             datasourceUid: __expr__
             model: {refId: B, type: reduce, expression: A, reducer: last}

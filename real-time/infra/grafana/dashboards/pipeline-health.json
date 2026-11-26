@@ -3,7 +3,7 @@
   "uid": "pipeline-health",
   "schemaVersion": 38,
   "version": 1,
-  "refresh": "10s",
+  "refresh": "1m",
   "time": {
     "from": "now-15m",
     "to": "now"
@@ -309,16 +309,14 @@
         "y": 0
       },
       "datasource": {
-        "type": "grafana-clickhouse-datasource",
-        "uid": "DS_CLICKHOUSE"
+        "type": "prometheus",
+        "uid": "DS_PROMETHEUS"
       },
       "targets": [
         {
           "refId": "A",
-          "queryType": "sql",
-          "format": 1,
-          "editorType": "sql",
-          "rawSql": "SELECT round(quantile(0.99)(dateDiff('millisecond', produced_at, decided_at))) AS p99 FROM fraud_detection.decision_transactions WHERE $__timeFilter(produced_at)"
+          "expr": "max(flink_taskmanager_job_task_operator_decisionLatencyMs{quantile=\"0.99\"})",
+          "instant": true
         }
       ],
       "options": {
@@ -354,7 +352,7 @@
         },
         "overrides": []
       },
-      "description": "End-to-end latency (produced_at → decided_at) over the dashboard time range."
+      "description": "p99 of decided_at − kafka_at (broker append → decision), worst Flink subtask, over its last 10,000 decisions (DecisionMerger histogram)."
     },
     {
       "id": 7,
@@ -367,23 +365,19 @@
         "y": 4
       },
       "datasource": {
-        "type": "grafana-clickhouse-datasource",
-        "uid": "DS_CLICKHOUSE"
+        "type": "prometheus",
+        "uid": "DS_PROMETHEUS"
       },
       "targets": [
         {
           "refId": "A",
-          "queryType": "sql",
-          "format": 0,
-          "editorType": "sql",
-          "rawSql": "SELECT toStartOfSecond(produced_at) AS time, count() AS \"in (produced)\" FROM fraud_detection.decision_transactions WHERE $__timeFilter(produced_at) GROUP BY time ORDER BY time"
+          "expr": "sum(rate(kafka_topic_partition_current_offset{topic=\"transactions\"}[1m]))",
+          "legendFormat": "in (produced)"
         },
         {
           "refId": "B",
-          "queryType": "sql",
-          "format": 0,
-          "editorType": "sql",
-          "rawSql": "SELECT toStartOfSecond(decided_at) AS time, count() AS \"out (decided)\" FROM fraud_detection.decision_transactions WHERE $__timeFilter(decided_at) GROUP BY time ORDER BY time"
+          "expr": "sum(flink_taskmanager_job_task_operator_numRecordsOutPerSecond{operator_name=\"decision-merger\"})",
+          "legendFormat": "out (decided)"
         }
       ],
       "fieldConfig": {
@@ -488,7 +482,7 @@
     },
     {
       "id": 9,
-      "title": "End-to-End Latency Percentiles (ms)",
+      "title": "Decision Latency Percentiles (ms)",
       "type": "timeseries",
       "gridPos": {
         "h": 8,
@@ -497,16 +491,29 @@
         "y": 12
       },
       "datasource": {
-        "type": "grafana-clickhouse-datasource",
-        "uid": "DS_CLICKHOUSE"
+        "type": "prometheus",
+        "uid": "DS_PROMETHEUS"
       },
       "targets": [
         {
           "refId": "A",
-          "queryType": "sql",
-          "format": 0,
-          "editorType": "sql",
-          "rawSql": "SELECT toStartOfSecond(decided_at) AS time, quantile(0.50)(dateDiff('millisecond', produced_at, decided_at)) AS p50, quantile(0.95)(dateDiff('millisecond', produced_at, decided_at)) AS p95, quantile(0.99)(dateDiff('millisecond', produced_at, decided_at)) AS p99, max(dateDiff('millisecond', produced_at, decided_at)) AS max FROM fraud_detection.decision_transactions WHERE $__timeFilter(decided_at) GROUP BY time ORDER BY time"
+          "expr": "max(flink_taskmanager_job_task_operator_decisionLatencyMs{quantile=\"0.5\"})",
+          "legendFormat": "p50"
+        },
+        {
+          "refId": "B",
+          "expr": "max(flink_taskmanager_job_task_operator_decisionLatencyMs{quantile=\"0.95\"})",
+          "legendFormat": "p95"
+        },
+        {
+          "refId": "C",
+          "expr": "max(flink_taskmanager_job_task_operator_decisionLatencyMs{quantile=\"0.99\"})",
+          "legendFormat": "p99"
+        },
+        {
+          "refId": "D",
+          "expr": "max(flink_taskmanager_job_task_operator_decisionLatencyMs{quantile=\"0.999\"})",
+          "legendFormat": "p99.9"
         }
       ],
       "fieldConfig": {
@@ -547,7 +554,8 @@
           "displayMode": "list",
           "placement": "bottom"
         }
-      }
+      },
+      "description": "decided_at − kafka_at percentiles, worst Flink subtask (DecisionMerger histogram over each subtask's last 10,000 decisions)."
     },
     {
       "id": 10,
@@ -615,16 +623,19 @@
         "y": 20
       },
       "datasource": {
-        "type": "grafana-clickhouse-datasource",
-        "uid": "DS_CLICKHOUSE"
+        "type": "grafana-athena-datasource",
+        "uid": "DS_ATHENA"
       },
       "targets": [
         {
           "refId": "A",
-          "queryType": "sql",
           "format": 1,
-          "editorType": "sql",
-          "rawSql": "SELECT tx_id, source_account_id, decision, multiIf(cep_pattern IS NOT NULL, cep_pattern, rule_hit IS NOT NULL, rule_hit, 'NONE') AS trigger, dateDiff('millisecond', produced_at, decided_at) AS latency_ms, decided_at FROM fraud_detection.decision_transactions WHERE $__timeFilter(produced_at) ORDER BY latency_ms DESC LIMIT 20"
+          "connectionArgs": {
+            "region": "__default",
+            "catalog": "__default",
+            "database": "__default"
+          },
+          "rawSQL": "SELECT tx_id, source_account_id, decision, CASE WHEN cep_pattern IS NOT NULL THEN cep_pattern WHEN rule_hit IS NOT NULL THEN rule_hit ELSE 'NONE' END AS trigger, date_diff('millisecond', kafka_at, decided_at) AS latency_ms, decided_at FROM fraud.decision_transactions WHERE $__timeFilter(produced_at) AND kafka_at IS NOT NULL ORDER BY latency_ms DESC LIMIT 20"
         }
       ],
       "options": {
@@ -633,7 +644,8 @@
       "fieldConfig": {
         "defaults": {},
         "overrides": []
-      }
+      },
+      "description": "decided_at − kafka_at, from Athena: rows appear after Flink's next checkpoint (~60s)."
     }
   ]
 }
