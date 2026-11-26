@@ -15,8 +15,9 @@ NICE_BUCKETS = [60, 300, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 1728
 RUN_GAP = timedelta(hours=6)
 
 DEFAULT_MINUTES = 7 * 24 * 60
-WINDOW = Query(DEFAULT_MINUTES, ge=0, le=525600,
-               description="Simulated minutes back from the latest event; 0 = whole run")
+# at most 7 simulated days (~7 real minutes of data): bigger windows scan too much in Athena
+WINDOW = Query(DEFAULT_MINUTES, ge=1, le=DEFAULT_MINUTES,
+               description="Simulated minutes back from the latest event")
 
 
 def current_run(files: list[FileStats]) -> list[FileStats]:
@@ -29,7 +30,7 @@ def current_run(files: list[FileStats]) -> list[FileStats]:
     return ordered[start:]
 
 
-# Window of `minutes` simulated minutes ending at the latest event (0 = whole run), with a chart bucket size that
+# Window of `minutes` simulated minutes ending at the latest event, with a chart bucket size that
 # gives about `buckets` points, plus the produced_at range of the files it touches: filtering on it as well lets
 # Athena read only those hour partitions.
 def sim_window(minutes: int, buckets: int = 60) -> dict:
@@ -40,7 +41,7 @@ def sim_window(minutes: int, buckets: int = 60) -> dict:
                 "bucket": 60, "empty": True, "span": 0, "run_first": epoch}
     run = current_run(files)
     first, last = min(f.event_min for f in run), max(f.event_max for f in run)
-    start = max(first, last - timedelta(minutes=minutes)) if minutes else first
+    start = max(first, last - timedelta(minutes=minutes))
     span = max((last - start).total_seconds(), 60)
     bucket = next((b for b in NICE_BUCKETS if b >= span / buckets), NICE_BUCKETS[-1])
     return {"sim_from": start, "sim_to": last, "bucket": bucket, "empty": False, "span": span, "run_first": first,

@@ -8,7 +8,7 @@ Run: uvicorn app:app --port 8000
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from routes import accounts, alerts, intelligence, overview, rules, system
+from routes import accounts, alerts, generator, intelligence, overview, rules, system
 
 app = FastAPI(title="Fraud Detection Dashboard API", version="3.1.0")
 
@@ -19,5 +19,5 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for module in (system, overview, intelligence, rules, alerts, accounts):
+for module in (system, overview, intelligence, rules, alerts, accounts, generator):
     app.include_router(module.router)

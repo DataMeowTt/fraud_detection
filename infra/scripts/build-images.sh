@@ -42,6 +42,10 @@ fi
 for image in "${IMAGES[@]}"; do
   IFS='|' read -r CTX DOCKERFILE <<< "$(context "$image")"
   NAME="$REGISTRY/fraud-detection/$image"
+  # dashboard-be bundles the transaction generator (its Dockerfile copies from the "generator" context)
+  EXTRA=()
+  [ "$image" = "dashboard-be" ] && EXTRA=(--build-context "generator=$ROOT/transaction-generator")
   echo "── $NAME:{latest,$TAG}"
-  docker buildx build --platform linux/arm64 -f "$DOCKERFILE" -t "$NAME:latest" -t "$NAME:$TAG" "${OUTPUT[@]}" "$CTX"
+  docker buildx build --platform linux/arm64 -f "$DOCKERFILE" ${EXTRA[@]+"${EXTRA[@]}"} \
+    -t "$NAME:latest" -t "$NAME:$TAG" "${OUTPUT[@]}" "$CTX"
 done

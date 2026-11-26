@@ -1,5 +1,5 @@
 import React from 'react';
-import { LayoutDashboard, Radar, ListChecks, Inbox, Users, Cpu, FileText, Volume2, VolumeX } from 'lucide-react';
+import { LayoutDashboard, Radar, ListChecks, Inbox, Users, Cpu, Send, FileText, Volume2, VolumeX } from 'lucide-react';
 import uetLogo from '../assets/logo.png';
 
 export const TABS = [
@@ -9,6 +9,7 @@ export const TABS = [
   { id: 'queue', label: 'Alert Queue', icon: Inbox },
   { id: 'accounts', label: 'Account Risk', icon: Users },
   { id: 'health', label: 'Model Health (demo)', icon: Cpu },
+  { id: 'generator', label: 'Transaction Generator', icon: Send },
 ];
 
 export default function Sidebar({

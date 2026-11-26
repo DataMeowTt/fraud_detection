@@ -166,21 +166,31 @@ Sent to `rules-updates` before the first transaction (`RULES` in `settings.py`):
 
 ## Run
 
-The stack-node must be running (`infra/scripts/up.sh stack`, which prints its public IP) with the Flink tunnel open
-(`infra/scripts/tunnel.sh flink`). AWS credentials: `AWS_PROFILE=fraud-detection`.
+The generator runs on the AWS stack-node, inside the `dashboard-be` image (`/app/generator`); there is no local run.
+
+Seed the account pool once, from the laptop (writes `s3://<bucket>/seed/accounts.parquet` + `fraud.accounts`), then
+load it into Redis on the node:
 
 ```bash
 pip install -r requirements.txt
-export AWS_PROFILE=fraud-detection KAFKA_BOOTSTRAP_SERVERS=<PUBLIC_IP>:9094
-python -m src.generator.pool          # seed the pool (S3 + fraud.accounts), once; then on the node:
-                                      #   docker compose --env-file /etc/fraud/instance.env run --rm redis-init
-python -m src.main --ticks 60         # one simulated day, then stop
-python -m src.main --tps 500          # fixed 500 normal tx/tick
-# or in Docker: docker compose run --rm transaction-generator python -m src.main --ticks 60
+AWS_PROFILE=fraud-detection python -m src.generator.pool
+# on the node:  docker compose --env-file /etc/fraud/instance.env run --rm redis-init
 ```
 
-Defaults: `KAFKA_BOOTSTRAP_SERVERS=localhost:9094`, `FLINK_URL=http://localhost:8081`, `S3_BUCKET`, `AWS_REGION`,
-`GLUE_DATABASE`, `ATHENA_WORKGROUP` as in `infra/terraform` outputs.
+**From the dashboard** (`infra/scripts/tunnel.sh dashboard`, tab Transaction Generator): `dashboard-be` runs
+`python -m src.main` as a child process and passes the run parameters as environment variables, read by
+`settings.py`. By hand on the node: `docker exec -it -w /app/generator dashboard-be python -m src.main --ticks 60`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `GEN_START_DATE` | next simulated midnight | `YYYY-MM-DD`, the run starts at that local midnight |
+| `GEN_MIN_TPS` / `GEN_MAX_TPS` | 300 / 7000 | the hourly throughput curve's low / peak |
+| `GEN_FRAUD_SCALE` | 1.0 | multiplies `FRAUD_RATIO_BY_HOUR` (night / day shape kept) |
+| `GEN_SEED` | 42 | random seed |
+
+A custom start date drops the "a later run always starts later" guarantee of the simulated clock: the dashboard
+rejects dates before the end of the previous run + 6h (read from the Iceberg metadata). Set `GEN_START_DATE` by hand
+with the same care.
 
 **Every run starts from an empty pipeline** (`infra/fresh_run.py`): it cancels `DecisionAggregatorJob`, recreates
 the Kafka topics and resubmits the `decision-aggregator` jar (uploaded to Flink when the node starts) with empty
@@ -200,19 +210,21 @@ generator sends no `raw-transactions` copy of them — so they never show up in 
 Grafana panels or the evaluation reports. Prometheus panels (Flink records/s, Kafka lag, CPU) do show the warmup
 load. `--warmup 0` skips it.
 
-**Fix the throughput live** (benchmarks): type a number + Enter (`auto` goes back to the hourly curve), or `docker exec transaction-generator sh -c "echo 2000 > /tmp/tps_control"`
-(used by `real-time/benchmarks/load_test.py`). It applies after the ~5 ticks already buffered.
+**Fix the throughput live** (benchmarks): "Set TPS" in the dashboard (`POST /api/generator/tps`), a number + Enter on
+stdin (`auto` goes back to the hourly curve), or `docker exec dashboard-be sh -c "echo 2000 > /tmp/tps_control"`.
+It applies after the ~5 ticks already buffered.
 
 **Evaluate** through Athena once Flink has committed the last rows (next checkpoint, ~60 s). At the end of a run the
-generator prints the simulated window to pass:
+generator prints the window to pass (simulated + wall clock):
 
 ```bash
-python -m src.reports.latency    --start <sim start> --end <sim end>
-python -m src.reports.fraud_eval --start <sim start> --end <sim end>
+python -m src.reports.latency    --start <sim start> --end <sim end> --real-start <t0> --real-end <t1>
+python -m src.reports.fraud_eval --start <sim start> --end <sim end> --real-start <t0> --real-end <t1>
 ```
 
-Both filter the run's simulated window and the matching `produced_at` hours (the partition column), so Athena only
-reads that run's partitions. Latency is mainly `decided_at − kafka_at` (both stamped on the stack-node);
-`produced_at − decided_at` uses the laptop's clock and includes the network path, and is shown second.
+Both filter the run's simulated window and its `produced_at` hours (the partition column), so Athena only reads that
+run's partitions. Without `--real-start/--real-end` the `produced_at` range is derived from the simulated clock, which
+is only right for a run on the default start date. Latency is mainly `decided_at − kafka_at`; `produced_at − decided_at`
+is shown second.
 
-**Stop** with `Ctrl+C`: pending Kafka messages are flushed.
+**Stop** with Stop in the dashboard, or `Ctrl+C` by hand: pending Kafka messages are flushed.

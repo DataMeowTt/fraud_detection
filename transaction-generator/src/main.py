@@ -4,7 +4,7 @@ import random
 import sys
 import threading
 import time
-from datetime import timezone
+from datetime import datetime, timezone
 
 from src.generator.engine import generate
 from src.generator.pool import Pool
@@ -109,6 +109,7 @@ def main():
 
     total = total_fraud = sent_ticks = 0
     sim_end = None
+    real_start = None  # wall clock of the first recorded tx: with a custom GEN_START_DATE it can't be derived from sim time
     try:
         while args.ticks is None or sent_ticks < args.ticks:
             deadline = time.monotonic() + 1.0
@@ -116,6 +117,8 @@ def main():
                 warmup, batch = ticks.get(timeout=1.0)
             except queue.Empty:
                 warmup, batch = False, []
+            if batch and not warmup and real_start is None:
+                real_start = datetime.now(timezone.utc)
             for tx in batch:
                 payload = to_payload(tx)
                 send_transaction(producer, payload, warmup=warmup)
@@ -146,7 +149,9 @@ def main():
         producer.flush()
         print(f"[done] total={total:,}  total_fraud={total_fraud:,}")
         if sim_end:
-            window = f"--start {START_DATE.astimezone(timezone.utc).isoformat()} --end {sim_end}"
+            real_end = datetime.now(timezone.utc)
+            window = (f"--start {START_DATE.astimezone(timezone.utc).isoformat()} --end {sim_end} "
+                      f"--real-start {real_start.isoformat()} --real-end {real_end.isoformat()}")
             print(f"[done] simulated window: {window}")
             print(f"[done] reports (after Flink's next checkpoint, ~60s): python -m src.reports.latency {window}")
             print(f"                                                   python -m src.reports.fraud_eval {window}")

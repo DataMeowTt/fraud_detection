@@ -31,7 +31,7 @@ def overview(minutes: int = WINDOW):
 
     # the same length of simulated time just before the window, only when the run covers all of it
     previous = None
-    if minutes and not w["empty"]:
+    if not w["empty"]:
         start, end = w["sim_from"], w["sim_to"]
         prev_start = start - (end - start)
         if prev_start >= w["run_first"]:

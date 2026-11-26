@@ -1,5 +1,5 @@
 #!/bin/bash
-# Terminate nodes and close the operator Kafka rule.
+# Terminate nodes.
 #   down.sh          stack and batch
 #   down.sh stack
 source "$(dirname "$0")/common.sh"
@@ -18,13 +18,3 @@ for ROLE in "${ROLES[@]}"; do
   aws ec2 wait instance-terminated --instance-ids $ID
   echo "$ROLE: terminated"
 done
-
-if [[ " ${ROLES[*]} " == *" stack "* ]]; then
-  SG="$(tf_out security_group_id)"
-  RULES=$(aws ec2 describe-security-group-rules --filters "Name=group-id,Values=$SG" \
-    --query "SecurityGroupRules[?Description=='operator-kafka'].SecurityGroupRuleId" --output text)
-  if [ -n "$RULES" ]; then
-    aws ec2 revoke-security-group-ingress --group-id "$SG" --security-group-rule-ids $RULES >/dev/null
-    echo "closed Kafka operator rule(s): $RULES"
-  fi
-fi

@@ -4,7 +4,7 @@
 #   up.sh batch [--hours N] [--on-demand] [--date YYYY-MM-DD] [--keep]
 #       runs fraud_daily for --date (default: yesterday, Vietnam time) and powers off when it ends,
 #       unless --keep (then it stays up until its TTL, e.g. to look at Airflow with tunnel.sh airflow)
-# For stack it also opens the Kafka EXTERNAL port to this machine's current public IP.
+# No inbound port is opened: the generator runs on the stack-node (dashboard), the UIs go through tunnel.sh.
 source "$(dirname "$0")/common.sh"
 
 ROLE="${1:?usage: up.sh <stack|batch> [--hours N] [--on-demand] [--date YYYY-MM-DD] [--keep]}"
@@ -45,16 +45,6 @@ aws ec2 wait instance-running --instance-ids "$ID"
 
 read -r PUBLIC_IP PRIVATE_IP < <(aws ec2 describe-instances --instance-ids "$ID" \
   --query 'Reservations[0].Instances[0].[PublicIpAddress,PrivateIpAddress]' --output text)
-
-if [ "$ROLE" = "stack" ]; then
-  SG="$(tf_out security_group_id)"
-  PORT="$(tf_out kafka_external_port)"
-  MY_IP="$(curl -fsS https://checkip.amazonaws.com | tr -d '[:space:]')"
-  aws ec2 authorize-security-group-ingress --group-id "$SG" \
-    --ip-permissions "IpProtocol=tcp,FromPort=$PORT,ToPort=$PORT,IpRanges=[{CidrIp=$MY_IP/32,Description=operator-kafka}]" \
-    >/dev/null 2>&1 || echo "  (rule for $MY_IP already present)"
-  echo "  Kafka EXTERNAL: $PUBLIC_IP:$PORT (open to $MY_IP)"
-fi
 
 echo "  instance: $ID  public: $PUBLIC_IP  private: $PRIVATE_IP"
 echo "  shell:    aws ssm start-session --target $ID"

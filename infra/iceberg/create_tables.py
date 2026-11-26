@@ -3,7 +3,7 @@
     AWS_PROFILE=fraud-detection python create_tables.py            # show what would be created
     AWS_PROFILE=fraud-detection python create_tables.py --apply    # create the missing tables
 
-Schemas mirror the former ClickHouse tables (real-time/infra/clickhouse/initdb/02_tables.sql, 03_dlq.sql).
+Schemas mirror the former ClickHouse tables (removed; see git history of real-time/infra/clickhouse/initdb/).
 Only change: enriched_transactions gets produced_at, its partition column.
 """
 import argparse

@@ -12,6 +12,21 @@ export async function fetchJson(path, params = {}) {
   return res.json();
 }
 
+export async function postJson(path, body = {}) {
+  const res = await fetch(`/api${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const { detail } = await res.json().catch(() => ({}));
+    // FastAPI validation errors come as a list of {loc, msg}
+    const message = Array.isArray(detail) ? detail.map((e) => `${e.loc.at(-1)}: ${e.msg}`).join('; ') : detail;
+    throw new Error(message || `${res.status} ${res.statusText}`);
+  }
+  return res.json();
+}
+
 /**
  * Fetches `path` and re-fetches every `refreshMs` (0 = once).
  * Keeps the last good data while a refresh is in flight or fails.

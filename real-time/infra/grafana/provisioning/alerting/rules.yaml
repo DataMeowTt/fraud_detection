@@ -122,21 +122,17 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: >-
-            More than 50 transactions failed (original send) in the last 5 minutes — check the DLQ dashboard.
-            Athena sees DLQ rows after Flink's next checkpoint (~60s).
+            More than 50 records reached transactions-dlq in the last 5 minutes — check the DLQ dashboard.
+            Counted from the Kafka topic (kafka-exporter), so it includes replays that failed again.
         data:
+          # Prometheus, not Athena: the rule runs every minute even with no one watching
           - refId: A
             relativeTimeRange: {from: 300, to: 0}
-            datasourceUid: DS_ATHENA
+            datasourceUid: DS_PROMETHEUS
             model:
               refId: A
-              format: 1
-              connectionArgs: {region: __default, catalog: __default, database: __default}
-              rawSQL: >-
-                SELECT CAST(count(*) AS double) AS failed
-                FROM fraud.dlq_records
-                WHERE dlq_topic = 'transactions-dlq' AND attempt = 0
-                  AND failed_at >= current_timestamp - INTERVAL '5' MINUTE
+              expr: "sum(increase(kafka_topic_partition_current_offset{topic=\"transactions-dlq\"}[5m]))"
+              instant: true
           - refId: B
             datasourceUid: __expr__
             model: {refId: B, type: reduce, expression: A, reducer: last}

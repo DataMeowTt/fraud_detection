@@ -6,8 +6,8 @@
 name: fraud
 
 services:
-  # One KRaft broker. INTERNAL for the containers on this node; EXTERNAL (9094) for the generator on the laptop,
-  # opened to the operator's IP only by infra/scripts/up.sh.
+  # One KRaft broker. INTERNAL for the containers on this node; EXTERNAL (9094) is unused (no security group rule
+  # opens it since the generator moved into dashboard-be), kept for a manual laptop benchmark.
   kafka:
     image: apache/kafka:4.1.0
     container_name: kafka
@@ -231,13 +231,26 @@ services:
     restart: unless-stopped
 
   # Dashboard: infra/scripts/tunnel.sh dashboard -> http://localhost:8080 (nginx serves the app, proxies /api)
+  # Also runs the transaction generator as a child process (dashboard tab "Transaction Generator")
   dashboard-be:
     image: ${ECR_REGISTRY}/fraud-detection/dashboard-be:${IMAGE_TAG:-latest}
     container_name: dashboard-be
+    init: true                       # reaps the generator child process, forwards signals
+    stop_grace_period: 40s           # the generator gets up to 30s to flush Kafka on Stop
+    cpus: 2                          # generator at peak TPS: keep it from taking CPU from Flink
     environment:
       AWS_REGION: ${AWS_REGION}
       GLUE_DATABASE: ${GLUE_DATABASE}
       ATHENA_WORKGROUP: ${ATHENA_WORKGROUP}
+      # transaction generator (child process)
+      S3_BUCKET: ${S3_BUCKET}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      FLINK_URL: http://jobmanager:8081
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      jobmanager:
+        condition: service_started
     restart: unless-stopped
 
   dashboard-fe:

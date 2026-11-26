@@ -9,7 +9,7 @@ from src.generator.noise import Noise
 from src.generator.normal import make_normal_tx
 from src.generator.pool import Pool
 from src.generator.transaction import format_timestamp
-from src.settings import FRAUD_RATIO_BY_HOUR, TICKS_PER_DAY
+from src.settings import FRAUD_RATIO_BY_HOUR, FRAUD_SCALE, TICKS_PER_DAY
 
 # fraud skips victims with a trip this close (an ML pattern lasts up to ~7h)
 FRAUD_AWAY_MARGIN = timedelta(hours=12)
@@ -46,7 +46,7 @@ def generate(tps_ref: list, pool: Pool, first_tick: int = 0):
             batch.append(heapq.heappop(later)[2])
 
         if index >= 0:
-            fraud_due += n_normal * FRAUD_RATIO_BY_HOUR[tick.hour]
+            fraud_due += n_normal * FRAUD_RATIO_BY_HOUR[tick.hour] * FRAUD_SCALE
         while fraud_due >= 1:
             scenario = random_scenario(tick.hour)
             victim = pick_victim(scenario, pool)

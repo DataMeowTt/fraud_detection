@@ -15,7 +15,8 @@ RAW_TRANSACTIONS_TOPIC = "raw-transactions"
 RULES_TOPIC        = "rules-updates"
 
 # ── Run ──────────────────────────────────────────────────────
-SEED               = 42
+# GEN_* environment variables override the run parameters: the dashboard (dashboard/BE/routes/generator.py) sets them.
+SEED               = int(os.getenv("GEN_SEED", "42"))
 QUEUE_BUFFER_TICKS = 5
 # Ticks sent before the run to warm Kafka/Flink up: decided by Flink but never written to the tables.
 WARMUP_TICKS       = 10
@@ -46,11 +47,14 @@ def next_sim_midnight(real: datetime) -> datetime:
     return sim.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
 
 
-START_DATE = next_sim_midnight(datetime.now(timezone.utc))
+# GEN_START_DATE=YYYY-MM-DD starts the run at that local midnight instead: the caller makes sure it comes after the
+# previous run's simulated time (the dashboard checks it against the Iceberg tables).
+START_DATE = (datetime.fromisoformat(os.environ["GEN_START_DATE"]).replace(tzinfo=LOCAL_TZ)
+              if os.getenv("GEN_START_DATE") else next_sim_midnight(datetime.now(timezone.utc)))
 
 # Normal tx per tick (fraud comes on top and is not counted).
-MIN_THROUGHPUT = 300
-MAX_THROUGHPUT = 7_000
+MIN_THROUGHPUT = int(os.getenv("GEN_MIN_TPS", "300"))
+MAX_THROUGHPUT = int(os.getenv("GEN_MAX_TPS", "7000"))
 
 # Load per local hour (00h..23h): 0 = MIN_THROUGHPUT, 1 = MAX_THROUGHPUT. Lunch peaks, nights are quiet.
 HOUR_LOAD = [
@@ -180,6 +184,9 @@ FRAUD_RATIO_BY_HOUR = [
     0.003, 0.004, 0.004, 0.004, 0.004, 0.005,  # 12-17
     0.005, 0.005, 0.005, 0.006, 0.010, 0.015,  # 18-23
 ]
+
+# Multiplies the whole FRAUD_RATIO_BY_HOUR curve (keeps its night / day shape).
+FRAUD_SCALE = float(os.getenv("GEN_FRAUD_SCALE", "1.0"))
 
 NIGHT_HOURS = range(0, 6)
 

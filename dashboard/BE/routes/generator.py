@@ -1,0 +1,238 @@
+"""Starts / stops the transaction generator (transaction-generator/, `python -m src.main`) as a child process of this
+API, so a run is launched from the dashboard instead of a terminal. One run at a time; the run's parameters reach the
+generator through its GEN_* environment variables (transaction-generator/src/settings.py) and CLI flags, the live TPS
+through its stdin. Progress is read from its stdout. Restarting the API kills a running generator.
+"""
+import os
+import re
+import signal
+import subprocess
+import sys
+import threading
+from collections import deque
+from datetime import date, datetime, time, timedelta, timezone
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from athena import jsonable
+from sim_window import RUN_GAP
+from sim_window import clock as run_clock
+
+# Where transaction-generator lives (the folder holding src/): next to dashboard/ in the repo, /app/generator in the image
+GENERATOR_DIR = os.getenv("GENERATOR_DIR") or str(Path(__file__).resolve().parents[3] / "transaction-generator")
+# Python with the generator's requirements installed (the API's own in the image)
+GENERATOR_PYTHON = os.getenv("GENERATOR_PYTHON", sys.executable)
+
+sys.path.insert(0, GENERATOR_DIR)
+from src import settings as gen  # noqa: E402  the generator's defaults; settings.py only reads the environment
+
+STOP_TIMEOUT_S = 30  # SIGINT lets the generator flush Kafka; killed if it is still alive after this
+LOG_LINES = 200
+
+SENT = re.compile(r"\[sent\] normal=\s*(\d+)\s+fraud=\s*(\d+)\s+total=([\d,]+)\s+total_fraud=([\d,]+)\s+sim=(\S+)")
+
+router = APIRouter(prefix="/api/generator")
+
+
+class RunParams(BaseModel):
+    start_date: date | None = Field(None, description="Simulated start (local midnight); default: earliest free date")
+    min_tps: int = Field(gen.MIN_THROUGHPUT, ge=1, le=20_000)
+    max_tps: int = Field(gen.MAX_THROUGHPUT, ge=1, le=20_000)
+    fixed_tps: int | None = Field(None, ge=1, le=20_000, description="Fixed normal tx per tick instead of the curve")
+    fraud_scale: float = Field(1.0, ge=0, le=20, description="Multiplier of the hourly fraud ratio curve")
+    days: float | None = Field(None, gt=0, le=30, description="Simulated days to run (60 ticks each); none = until stopped")
+    warmup: int = Field(gen.WARMUP_TICKS, ge=0, le=600)
+    seed: int = gen.SEED
+
+
+class TpsChange(BaseModel):
+    tps: int | None = Field(None, ge=1, le=20_000, description="none = back to the hourly curve")
+
+
+class Run:
+    def __init__(self, params: RunParams, start: date, proc: subprocess.Popen):
+        self.params = params
+        self.start = start
+        self.proc = proc
+        self.state = "STARTING"  # STARTING, RESETTING, WARMUP, RUNNING, STOPPING, FINISHED, STOPPED, FAILED
+        self.fixed_tps = params.fixed_tps
+        self.started_at = datetime.now(timezone.utc)
+        self.ended_at = None
+        self.exit_code = None
+        self.stop_requested = False
+        self.ticks = self.total = self.total_fraud = self.last_normal = self.last_fraud = 0
+        self.sim_time = None
+        self.log = deque(maxlen=LOG_LINES)
+
+    @property
+    def active(self) -> bool:
+        return self.ended_at is None
+
+    def read(self, line: str) -> None:
+        self.log.append(line)
+        if self.stop_requested:
+            return
+        if line.startswith("[reset]"):
+            self.state = "RESETTING"
+        elif line.startswith("[warmup]"):
+            self.state = "WARMUP"
+        elif m := SENT.match(line):
+            self.state = "RUNNING"
+            self.ticks += 1
+            self.last_normal, self.last_fraud = int(m[1]), int(m[2])
+            self.total, self.total_fraud = int(m[3].replace(",", "")), int(m[4].replace(",", ""))
+            if m[5] != "-":
+                self.sim_time = datetime.fromisoformat(m[5].replace("Z", "+00:00"))
+
+    def finish(self, code: int) -> None:
+        self.exit_code = code
+        self.ended_at = datetime.now(timezone.utc)
+        self.state = "STOPPED" if self.stop_requested else "FINISHED" if code == 0 else "FAILED"
+
+    def as_dict(self) -> dict:
+        sim_start = datetime.combine(self.start, time(), gen.LOCAL_TZ)
+        return {
+            "state": self.state,
+            "active": self.active,
+            "params": {**self.params.model_dump(mode="json"), "start_date": self.start.isoformat()},
+            "fixed_tps": self.fixed_tps,
+            "started_at": jsonable(self.started_at),
+            "ended_at": jsonable(self.ended_at) if self.ended_at else None,
+            "exit_code": self.exit_code,
+            "ticks": self.ticks,
+            "total": self.total,
+            "total_fraud": self.total_fraud,
+            "last_normal": self.last_normal,
+            "last_fraud": self.last_fraud,
+            "sim_start": jsonable(sim_start),
+            "sim_time": jsonable(self.sim_time) if self.sim_time else None,
+            "log": list(self.log),
+        }
+
+
+lock = threading.Lock()
+current: Run | None = None
+
+
+def follow(run: Run) -> None:
+    for line in run.proc.stdout:
+        with lock:
+            run.read(line.rstrip())
+    code = run.proc.wait()
+    with lock:
+        run.finish(code)
+
+
+def next_midnight(t: datetime) -> date:
+    local = t.astimezone(gen.LOCAL_TZ)
+    return local.date() if local.time() == time() else local.date() + timedelta(days=1)
+
+
+# Runs must not share simulated time (no run_id: sim_window.current_run tells them apart by a gap), so a new run starts
+# at least RUN_GAP after the latest simulated time in decision_transactions or of the last run started here (its
+# last minute may not be committed to Iceberg yet). None = no earlier run known.
+def earliest_start() -> date | None:
+    ends = [current.sim_time] if current and current.sim_time else []
+    try:
+        sim_last = run_clock()["sim_last"]
+    except Exception:  # catalog unreachable: only the run started by this API is known
+        sim_last = None
+    if sim_last:
+        ends.append(sim_last)
+    return next_midnight(max(ends) + RUN_GAP) if ends else None
+
+
+def default_start(earliest: date | None) -> date:
+    # the generator's own default (terminal runs) when it is later, so those never land inside a dashboard run either
+    own = gen.next_sim_midnight(datetime.now(timezone.utc)).date()
+    return max(own, earliest) if earliest else own
+
+
+@router.get("/status")
+def status():
+    earliest = earliest_start()
+    with lock:
+        run = current.as_dict() if current else None
+    return {
+        "run": run,
+        "earliest_start": earliest.isoformat() if earliest else None,
+        "default_start": default_start(earliest).isoformat(),
+        "defaults": {
+            "min_tps": gen.MIN_THROUGHPUT,
+            "max_tps": gen.MAX_THROUGHPUT,
+            "warmup": gen.WARMUP_TICKS,
+            "seed": gen.SEED,
+            "ticks_per_day": gen.TICKS_PER_DAY,
+            "hour_load": gen.HOUR_LOAD,
+            "fraud_ratio_by_hour": gen.FRAUD_RATIO_BY_HOUR,
+        },
+    }
+
+
+@router.post("/start")
+def start(params: RunParams):
+    global current
+    if params.fixed_tps is None and params.max_tps < params.min_tps:
+        raise HTTPException(400, "max_tps must be >= min_tps")
+    earliest = earliest_start()
+    start_date = params.start_date or default_start(earliest)
+    if earliest and start_date < earliest:
+        raise HTTPException(400, f"start_date must be on or after {earliest.isoformat()}: earlier dates overlap the "
+                                 f"previous run's simulated time")
+
+    cmd = [GENERATOR_PYTHON, "-u", "-m", "src.main", "--warmup", str(params.warmup)]
+    if params.fixed_tps:
+        cmd += ["--tps", str(params.fixed_tps)]
+    if params.days:
+        cmd += ["--ticks", str(max(1, round(params.days * gen.TICKS_PER_DAY)))]
+    env = {
+        **os.environ,
+        "GEN_START_DATE": start_date.isoformat(),
+        "GEN_MIN_TPS": str(params.min_tps),
+        "GEN_MAX_TPS": str(params.max_tps),
+        "GEN_FRAUD_SCALE": str(params.fraud_scale),
+        "GEN_SEED": str(params.seed),
+    }
+
+    with lock:
+        if current and current.active:
+            raise HTTPException(409, "a generator run is already active")
+        proc = subprocess.Popen(cmd, cwd=GENERATOR_DIR, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, bufsize=1)
+        current = Run(params, start_date, proc)
+        threading.Thread(target=follow, args=(current,), daemon=True).start()
+        return current.as_dict()
+
+
+@router.post("/stop")
+def stop():
+    with lock:
+        if not current or not current.active:
+            raise HTTPException(409, "no active generator run")
+        run = current
+        run.stop_requested = True
+        run.state = "STOPPING"
+        run.proc.send_signal(signal.SIGINT)
+
+    def kill_if_alive():
+        if run.proc.poll() is None:
+            run.proc.kill()
+
+    threading.Timer(STOP_TIMEOUT_S, kill_if_alive).start()
+    return {"state": run.state}
+
+
+@router.post("/tps")
+def tps(change: TpsChange):
+    with lock:
+        if not current or not current.active:
+            raise HTTPException(409, "no active generator run")
+        try:
+            current.proc.stdin.write(f"{change.tps or 'auto'}\n")
+            current.proc.stdin.flush()
+        except (BrokenPipeError, ValueError):
+            raise HTTPException(409, "the generator is not accepting input")
+        current.fixed_tps = change.tps
+        return {"fixed_tps": current.fixed_tps}

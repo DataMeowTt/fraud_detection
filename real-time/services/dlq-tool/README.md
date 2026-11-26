@@ -21,7 +21,7 @@ at the DLQ topics.
 
 ## Running
 
-It starts with the stack (`dlq-tool` service in `infra/docker-compose.yml`, `restart: unless-stopped`).
+It starts with the stack (`dlq-tool` service in `infra/aws/docker-compose.yml`, `restart: unless-stopped`).
 Follow it with `docker logs -f dlq-tool`.
 
 Locally, against a running stack:

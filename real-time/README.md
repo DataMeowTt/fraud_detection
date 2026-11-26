@@ -21,11 +21,11 @@ in [`TASK.md`](TASK.md).
 
 | Layer | Technology |
 |---|---|
-| Ingestion | Apache Kafka (3-broker cluster) |
+| Ingestion | Apache Kafka (1 KRaft broker on the AWS stack-node) |
 | Stream Processing | Apache Flink 1.20 (Java 17) |
-| Analytics Store | ClickHouse |
-| Model Storage | MinIO |
-| Feature Store (ML account profiles) | Redis + RedisInsight UI (http://localhost:5540) |
+| Analytics Store | Apache Iceberg on S3 (Glue catalog `fraud`), queried with Athena |
+| Model Storage | S3 (`models/`) |
+| Feature Store (ML account profiles) | Redis + RedisInsight UI (`infra/scripts/tunnel.sh redisinsight`) |
 | Monitoring | Prometheus + Grafana |
 | Traffic Generation / Evaluation | Python |
 | ML Training | XGBoost (offline, `../ml-training/notebooks/train_model.ipynb`) |
@@ -43,31 +43,26 @@ flink-jobs/                Java/Maven multi-module Flink job
 services/
   dlq-tool/                service that fixes + replays dead-lettered messages, drops them after 3 tries
 
-benchmarks/                stress test (throughput ramp + latency/backpressure report)
-infra/                     docker-compose stack, ClickHouse/Grafana/Prometheus/Kafka config
-scripts/                   host-level automation (start/stop/reset/benchmark)
+infra/aws/                 docker compose of the AWS stack-node (+ start.sh); links to the configs below
+infra/                     Flink image, Grafana/Prometheus config, Kafka topics script, Redis loader
 schemas/                   JSON Schemas for the Kafka message formats
 docs/                      architecture docs, runbooks, diagrams
 ```
 
 ## Quickstart
 
-```bash
-pip install -r requirements.txt
+The stack runs only on AWS (no local stack): see [`../infra/README.md`](../infra/README.md).
 
-make up                      # docker compose up + build + submit the Flink job
-make benchmark                # optional: run the stress test (see benchmarks/)
-make down                      # truncate ClickHouse + docker compose down
-make reset                      # wipe ClickHouse/Kafka/checkpoints and resubmit fresh
-make redis-load                 # reload fraud_detection.accounts into Redis (after seeding / re-seeding the pool)
+```bash
+infra/scripts/build-images.sh --push                      # from the repo root: fraud-flink, dlq-tool, dashboard-be/fe
+infra/scripts/deploy.sh stack real-time/infra/aws         # compose + configs to S3
+infra/scripts/up.sh stack                                 # the node starts the stack at boot (Redis loaded from seed/)
+infra/scripts/tunnel.sh dashboard                         # http://localhost:8080 -> tab Transaction Generator
+infra/scripts/down.sh
 ```
 
-`docker compose up` also loads the account pool into Redis (`redis-init`), if it is already seeded. The first time,
-seed the pool from `../transaction-generator`, then run `make redis-load`.
-
-Run `make` with no arguments to list all available targets. See
-[`../transaction-generator/README.md`](../transaction-generator/README.md) (a separate project with
-its own docker compose, at the repo root) for seeding the account pool and generating labelled transaction traffic, and
+See [`../transaction-generator/README.md`](../transaction-generator/README.md) (run from the dashboard) for seeding
+the account pool and generating labelled transaction traffic, and
 [`../ml-training/README.md`](../ml-training/README.md) for the fraud-scoring model, and [`services/dlq-tool/README.md`](services/dlq-tool/README.md) for
 handling messages the Flink job dead-lettered.
 
@@ -77,5 +72,6 @@ handling messages the Flink job dead-lettered.
 cd flink-jobs && mvn test
 ```
 
-`RuleEngineTest` (rule-update latency) requires a live Kafka + Flink + ClickHouse stack and is
+JDK 17 (`JAVA_HOME=$(/usr/libexec/java_home -v 17)`). `RuleEngineTest` (rule-update latency) requires a live Kafka +
+Flink stack (it reads the `fraud-alerts` topic) and is
 skipped unless `RUN_LIVE_INTEGRATION_TESTS=true` is set.

@@ -2,9 +2,8 @@ import React from 'react';
 import { RefreshCw, Pause, Clock } from 'lucide-react';
 import { fmtNum, fmtSim, fmtTime } from '../lib/format';
 
-// simulated time back from the run's latest event; 0 = the whole run
+// simulated time back from the run's latest event (no "whole run": on a long run it scans too much in Athena)
 const WINDOWS = [
-  { label: 'Whole run', minutes: 0 },
   { label: '6h', minutes: 360 },
   { label: '1d', minutes: 1440 },
   { label: '7d', minutes: 10080 },

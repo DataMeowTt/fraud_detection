@@ -11,9 +11,11 @@ monitoring live in Grafana (`real-time/infra`, http://localhost:3000); this app 
 | Alert Queue | ALERT / BLOCK transactions with filters, investigation drawer, analyst review actions (kept in the browser) |
 | Account Risk | Senders flagged most often, money flowing to blacklisted (`BL_ACC_`) accounts |
 | Model Health | **Demo data** — the ML layer is disabled for now |
+| Transaction Generator | Start / stop a generator run (start date, min–max or fixed TPS, fraud × curve, days, warmup, seed), change TPS live, follow its log |
 
 ```
-FE (React + Vite, :5173)  ──/api──►  BE (FastAPI, :8000)  ──HTTP──►  ClickHouse :8123 (fraud_detection)
+FE (nginx, :8080)  ──/api──►  BE (FastAPI, :8000)  ──SQL──►  Athena ──► Iceberg on S3 (Glue database fraud)
+                                                   └─ child process: transaction generator ──► Kafka, Flink REST
 ```
 
 ## Layout
@@ -21,10 +23,13 @@ FE (React + Vite, :5173)  ──/api──►  BE (FastAPI, :8000)  ──HTTP�
 ```
 BE/
   app.py                FastAPI app: CORS + one router per screen
-  clickhouse.py         query() over ClickHouse's HTTP API
+  athena.py             query() through Athena (workgroup fraud-detection, instance role)
+  lake_stats.py         per-file stats from the Iceberg metadata (time windows without a query)
+  cache.py              60s cache of each route's answer
   sim_window.py         simulated-time window + chart bucket size for a request
   sql.py                shared SQL fragments (detector label, window filter, buckets)
-  routes/               system (health, clock), overview, intelligence, rules, alerts, accounts
+  routes/               system (health, clock), overview, intelligence, rules, alerts, accounts,
+                        generator (runs transaction-generator as a child process; GENERATOR_DIR, GENERATOR_PYTHON)
 FE/src/
   main.jsx, App.jsx     login gate, layout and tab switching
   api/client.js         fetchJson + useApi (polling)
@@ -38,22 +43,11 @@ FE/src/
 
 ## Run
 
-Needs the real-time stack's ClickHouse running (`cd real-time/infra && docker compose up -d clickhouse`).
-
-```bash
-# backend
-cd dashboard/BE
-pip install -r requirements.txt
-uvicorn app:app --port 8000          # CLICKHOUSE_URL defaults to http://localhost:8123
-
-# frontend (another terminal)
-cd dashboard/FE
-npm install
-npm run dev                          # http://localhost:5173, proxies /api to :8000
-```
+On the AWS stack-node (`dashboard-be` + `dashboard-fe` in `real-time/infra/aws/docker-compose.yml`, images built by
+`infra/scripts/build-images.sh`): `infra/scripts/tunnel.sh dashboard` → http://localhost:8080 (admin / admin).
 
 Business charts use **simulated time** (`decision_transactions.event_time`, the transaction's `event_timestamp`),
-not wall-clock time: the generator replays 24 simulated minutes per real second (one day per minute). Every generator run starts
-from an empty pipeline, so ClickHouse always holds one run. The header shows the run's simulated clock and
-switches between the whole run (default) and the last 6h / 1d / 7d of simulated time; it also pauses the
-10s auto-refresh. Latency stays in real time (Grafana).
+not wall-clock time: the generator replays 24 simulated minutes per real second (one day per minute). The Iceberg
+tables keep every run; the current run is the data after the last gap in simulated time. The header shows the run's
+simulated clock and switches between the last 6h / 1d / 7d (default) of simulated time; it also pauses the
+60s auto-refresh. Latency stays in real time (Grafana).
