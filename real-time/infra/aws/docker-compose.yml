@@ -53,6 +53,22 @@ services:
         condition: service_healthy
     restart: on-failure
 
+  # Replays transactions-dlq; records it gives up on are appended to Iceberg fraud.dlq_records
+  dlq-tool:
+    image: ${ECR_REGISTRY}/fraud-detection/dlq-tool:${IMAGE_TAG:-latest}
+    container_name: dlq-tool
+    volumes:
+      - ./schemas/transaction-schema.json:/app/schemas/transaction-schema.json:ro
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      AWS_REGION: ${AWS_REGION}
+      GLUE_DATABASE: ${GLUE_DATABASE}
+      TRANSACTION_SCHEMA_PATH: /app/schemas/transaction-schema.json
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
   # Feature store of the ML layer: the account profile (persona, familiar_account, avg_amount_*) per account
   redis:
     image: redis:7.4-alpine

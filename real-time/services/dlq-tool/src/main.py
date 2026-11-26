@@ -13,7 +13,7 @@ from src.config import (
     ATTEMPT_HEADER, CONSUMER_GROUP, DLQ_TOPIC, DLQ_TOPICS, KAFKA_BOOTSTRAP_SERVERS, MAX_ATTEMPTS,
     SCHEMA_PATH, TRANSACTIONS_TOPIC,
 )
-from src.clickhouse import insert_parked
+from src.iceberg import insert_parked
 from src.fixes import FIXES
 from src.replayer import DlqMessage, decide_replay, matches, parse_time, parked_record
 
@@ -123,11 +123,11 @@ def cmd_run(args) -> None:
                              f"exiting without committing")
             else:
                 print(f"[drop]   {label} {decision.reason[:200]}")
-                # ClickHouse is the only record of a drop (there is no parked topic), so it must land before commit
+                # Iceberg is the only record of a drop (there is no parked topic), so it must be committed first
                 try:
                     insert_parked([parked_record(m.record, decision.reason)])
                 except Exception as e:
-                    sys.exit(f"[dlq] drop of {label} not written to ClickHouse ({e}); exiting without committing")
+                    sys.exit(f"[dlq] drop of {label} not written to Iceberg ({e}); exiting without committing")
 
             consumer.commit(message=msg, asynchronous=False)
     finally:

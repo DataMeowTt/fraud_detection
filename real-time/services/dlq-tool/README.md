@@ -9,7 +9,7 @@ at the DLQ topics.
 
 `DecisionAggregatorJob` never drops a bad message and never crashes on one. It writes a
 `DlqRecord` (raw payload + where it came from + why it failed) to Kafka and, for the
-`Fraud Detection — DLQ` Grafana dashboard, to `fraud_detection.dlq_records`:
+`Fraud Detection — DLQ` Grafana dashboard, to the Iceberg table `fraud.dlq_records`:
 
 | Topic | Written by | Contains |
 |---|---|---|
@@ -31,7 +31,7 @@ pip install -r requirements.txt
 python -m src.main run
 ```
 
-Defaults: `KAFKA_BOOTSTRAP_SERVERS=localhost:29092`, `CLICKHOUSE_URL=http://localhost:8123`,
+Defaults: `KAFKA_BOOTSTRAP_SERVERS=localhost:29092`, `AWS_REGION=ap-southeast-1`, `GLUE_DATABASE=fraud`,
 `TRANSACTION_SCHEMA_PATH=../../schemas/transaction-schema.json`, `DLQ_TOOL_GROUP_ID=dlq-tool`.
 
 ## What `run` does with each record
@@ -51,8 +51,8 @@ without committing and Docker restarts it, so the record is handled again rather
 
 **Dropped** means the record is not sent anywhere: its offset is committed, and Kafka deletes it from
 `transactions-dlq` when the topic's retention expires (broker default, 7 days). A copy is written to
-`fraud_detection.dlq_records` with `dlq_topic = 'transactions-dlq-parked'` and `[parked: <reason>]`
-prefixed to `errorMessage`, so the DLQ dashboard's "Dropped by dlq-tool" panel counts them. ClickHouse rows
+`fraud.dlq_records` (pyiceberg append, committed before the Kafka offset) with `dlq_topic = 'transactions-dlq-parked'` and `[parked: <reason>]`
+prefixed to `errorMessage`, so the DLQ dashboard's "Dropped by dlq-tool" panel counts them. Iceberg rows
 are never deleted by this tool.
 
 Fixes (`src/fixes.py`) — add a new named function to `FIXES` for a new kind of bad data:

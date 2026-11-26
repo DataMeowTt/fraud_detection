@@ -97,8 +97,10 @@ Nguyên tắc:
   > Chưa chạy: upload lên S3 là thay đổi trên AWS, chờ bạn duyệt. Lệnh: `AWS_PROFILE=fraud-detection aws s3 cp ml-training/data/model_detection.json s3://fraud-detection-178735647078/models/model_detection.json`.
 
 ## 6. dlq-tool (`real-time/services/dlq-tool`)
-- [ ] **Ghi bản ghi bị drop:** [clickhouse.py](../real-time/services/dlq-tool/src/clickhouse.py) đang ghi vào ClickHouse `dlq_records`, và đây là nơi duy nhất lưu lại các bản ghi bị drop. Thay bằng append qua pyiceberg vào `fraud.dlq_records`. Commit phải xong **trước** khi commit offset, giống logic hiện tại ở [main.py:126](../real-time/services/dlq-tool/src/main.py#L126).
+- [x] **Ghi bản ghi bị drop:** [clickhouse.py](../real-time/services/dlq-tool/src/clickhouse.py) đang ghi vào ClickHouse `dlq_records`, và đây là nơi duy nhất lưu lại các bản ghi bị drop. Thay bằng append qua pyiceberg vào `fraud.dlq_records`. Commit phải xong **trước** khi commit offset, giống logic hiện tại ở [main.py:126](../real-time/services/dlq-tool/src/main.py#L126).
+  > `src/clickhouse.py` → `src/iceberg.py` (`table.append`, một commit Iceberg cho mỗi bản ghi drop; drop hiếm). Lỗi append thì thoát mà không commit offset, như cũ. 19 test cũ xanh; đã thử append vào bảng Iceberg cục bộ dựng từ schema `dlq_records` của `create_tables.py`. Service `dlq-tool` đã thêm vào compose AWS (schema mount qua symlink `aws/schemas`).
 - [ ] **Image:** build arm64, push lên `fraud-detection/dlq-tool`.
+  > Đã build arm64 local (`infra/scripts/build-images.sh dlq-tool`), import được pyiceberg 0.9.1 / pyarrow 19. **Chưa push** (chờ bạn duyệt): `AWS_PROFILE=fraud-detection infra/scripts/build-images.sh --push dlq-tool`.
 
 ## 7. Grafana
 - [ ] **`datasources.yaml`:**

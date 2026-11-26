@@ -2,14 +2,15 @@ import os
 from pathlib import Path
 
 KAFKA_BOOTSTRAP_SERVERS = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:29092")
-CLICKHOUSE_URL          = os.getenv("CLICKHOUSE_URL", "http://localhost:8123")
+AWS_REGION              = os.getenv("AWS_REGION", "ap-southeast-1")
+GLUE_DATABASE           = os.getenv("GLUE_DATABASE", "fraud")
 SCHEMA_PATH = os.getenv("TRANSACTION_SCHEMA_PATH") or str(
     Path(__file__).resolve().parents[3] / "schemas" / "transaction-schema.json")
 
 TRANSACTIONS_TOPIC = "transactions"
 DLQ_TOPIC          = "transactions-dlq"
 DLQ_TOPICS         = [DLQ_TOPIC, "rules-updates-dlq"]
-# no longer a Kafka topic: only the dlq_topic label of given-up records in fraud_detection.dlq_records
+# no longer a Kafka topic: only the dlq_topic label of given-up records in fraud.dlq_records
 PARKED_TOPIC       = "transactions-dlq-parked"
 
 # committed offsets of this group are how `run` remembers what it already handled
