@@ -1,24 +1,24 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 
-from clickhouse import CLICKHOUSE_URL, query
+from athena import ATHENA_WORKGROUP, jsonable
+from cache import ttl_cache
+from lake_stats import decisions
+from sim_window import clock as run_clock
 
 router = APIRouter()
 
 
+# reads the Iceberg metadata (Glue + S3): no Athena query
 @router.get("/api/health")
 def health():
-    query("SELECT 1 AS ok")
-    return {"status": "ONLINE", "clickhouse": CLICKHOUSE_URL}
+    try:
+        decisions.files()
+    except Exception as e:
+        raise HTTPException(503, f"Iceberg catalog unreachable: {e}")
+    return {"status": "ONLINE", "athena_workgroup": ATHENA_WORKGROUP}
 
 
 @router.get("/api/clock")
+@ttl_cache
 def clock():
-    return query("""
-        SELECT
-            count()                     AS transactions,
-            min(event_time)             AS sim_first,
-            max(event_time)             AS sim_last,
-            min(produced_at)            AS run_started,
-            max(produced_at)            AS last_received
-        FROM decision_transactions
-    """)[0]
+    return {k: jsonable(v) for k, v in run_clock().items()}

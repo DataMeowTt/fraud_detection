@@ -1,4 +1,4 @@
-// ClickHouse returns UTC timestamps without a zone ("2026-11-10 04:11:59.046558")
+// The API returns UTC timestamps without a zone ("2026-11-10 04:11:59.046558")
 export function parseTime(value) {
   if (!value) return null;
   return new Date(value.replace(' ', 'T').slice(0, 23) + 'Z');

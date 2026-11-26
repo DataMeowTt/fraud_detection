@@ -119,24 +119,33 @@ Nguyên tắc:
 
 ## 8. Dashboard
 **Tối ưu** (bắt buộc trước khi dùng Athena):
-- [ ] `sim_window()` và `/clock`: không quét toàn bảng nữa. Đọc min/max/count từ metadata của Iceberg (pyiceberg), tính một lần mỗi 60 giây rồi dùng chung.
-- [ ] `unscored` ([overview.py](../dashboard/BE/routes/overview.py)): giới hạn câu con theo khung thời gian, hoặc lấy số liệu từ metric của dlq-tool.
-- [ ] JOIN decision ⨝ raw: lọc khung thời gian ở **cả hai bảng** (`t.event_time` và `g.event_timestamp`).
-- [ ] `/transactions/{tx_id}`: truyền kèm `produced_at` để chỉ quét đúng 1 phân vùng giờ.
-- [ ] Khung mặc định là "7 ngày mô phỏng" thay cho "cả lần chạy".
-- [ ] Refresh của FE đổi từ 10.000 thành 60.000 ms ([App.jsx:44](../dashboard/FE/src/App.jsx#L44)). Thêm cache kết quả 60 giây trong BE.
+- [x] `sim_window()` và `/clock`: không quét toàn bảng nữa. Đọc min/max/count từ metadata của Iceberg (pyiceberg), tính một lần mỗi 60 giây rồi dùng chung.
+  > `BE/lake_stats.py`: thống kê từng data file (số dòng, min/max `event_time` và `produced_at`) lấy từ manifest; manifest bất biến nên cache theo đường dẫn, mỗi 60 s chỉ đọc manifest list + manifest mới. Lần chạy hiện tại = dữ liệu sau khoảng trống thời gian mô phỏng > 6 h cuối cùng (giữa hai lần chạy luôn cách ≥ nửa ngày mô phỏng). Cũng cho ra khoảng `produced_at` của khung, nên mọi truy vấn lọc thêm cột phân vùng. Đã thử trên bảng Iceberg local: tách 2 lần chạy đúng, cache manifest tăng dần.
+- [x] `unscored` ([overview.py](../dashboard/BE/routes/overview.py)): giới hạn câu con theo khung thời gian, hoặc lấy số liệu từ metric của dlq-tool.
+  > Cả `dlq_records` (`failed_at`) và câu con `decision_transactions` (`produced_at`) giới hạn theo khoảng thời gian thực của khung ±10 phút; `IN (subquery)` đổi thành `LEFT JOIN`.
+- [x] JOIN decision ⨝ raw: lọc khung thời gian ở **cả hai bảng** (`t.event_time` và `g.event_timestamp`).
+- [x] `/transactions/{tx_id}`: truyền kèm `produced_at` để chỉ quét đúng 1 phân vùng giờ.
+  > Tham số bắt buộc `?produced_at=` (FE truyền từ dòng alert). Lịch sử của tài khoản nguồn giới hạn trong 1 giờ thực trước đó (= 60 ngày mô phỏng).
+- [x] Khung mặc định là "7 ngày mô phỏng" thay cho "cả lần chạy".
+  > Mặc định 10080 phút ở cả BE và FE; nút "Whole run" vẫn giữ (khung lớn có thể chạm ngưỡng 2 GB của workgroup).
+- [x] Refresh của FE đổi từ 10.000 thành 60.000 ms ([App.jsx:44](../dashboard/FE/src/App.jsx#L44)). Thêm cache kết quả 60 giây trong BE.
 
 **Chuyển sang Athena:**
-- [ ] Thay `clickhouse.py` bằng client Athena (`pyathena`, workgroup `fraud-detection`). Tham số dạng `{name:Type}` đổi sang `?`.
-- [ ] Đổi cú pháp: `countIf` → `count_if`, `sumIf` → `sum(...) FILTER (WHERE ...)`, `toFloat64`/`toString` → `CAST`, `empty` → `IS NULL OR = ''`, `multiIf` → `CASE`, `toStartOfInterval` → `from_unixtime(floor(to_unixtime(t)/n)*n)`, `uniqExact` → `count(DISTINCT)`.
-- [ ] `WITH FILL` ([sql.py:14](../dashboard/BE/sql.py#L14)): sinh dãy mốc bằng `sequence()` + `UNNEST` rồi `LEFT JOIN`, hoặc điền chỗ trống trong Python.
-- [ ] Tên bảng: `fraud_detection.X` → `fraud.X`.
+- [x] Thay `clickhouse.py` bằng client Athena (`pyathena`, workgroup `fraud-detection`). Tham số dạng `{name:Type}` đổi sang `?`.
+  > `BE/athena.py`. Giá trị người dùng nhập (`tx_id`, `decision`, account id) đi qua `?` (execution parameters); mốc thời gian do server tính được ghi thẳng thành literal `TIMESTAMP '…'`. Kết quả trả về giữ đúng format cũ (`YYYY-MM-DD HH:MM:SS.ffffff` UTC) nên FE không phải đổi. Độ trễ hiển thị đổi sang `decided_at − coalesce(kafka_at, produced_at)`.
+- [x] Đổi cú pháp: `countIf` → `count_if`, `sumIf` → `sum(...) FILTER (WHERE ...)`, `toFloat64`/`toString` → `CAST`, `empty` → `IS NULL OR = ''`, `multiIf` → `CASE`, `toStartOfInterval` → `from_unixtime(floor(to_unixtime(t)/n)*n)`, `uniqExact` → `count(DISTINCT)`.
+  > Kiểm chứng: chạy toàn bộ endpoint qua FastAPI TestClient trên Trino local (Athena v3 dùng Trino) với bảng cùng kiểu cột, dữ liệu sinh từ generator (7.279 giao dịch, 2 ngày mô phỏng): mọi truy vấn chạy và trả số liệu hợp lý. Chưa chạy trên Athena thật.
+- [x] `WITH FILL` ([sql.py:14](../dashboard/BE/sql.py#L14)): sinh dãy mốc bằng `sequence()` + `UNNEST` rồi `LEFT JOIN`, hoặc điền chỗ trống trong Python.
+  > Điền trong Python (`sql.fill_buckets`).
+- [x] Tên bảng: `fraud_detection.X` → `fraud.X`.
 
 **Đóng gói:**
-- [ ] Image arm64:
+- [x] Image arm64:
   - `dashboard-be` (FastAPI).
   - `dashboard-fe`: nginx phục vụ thư mục `dist/` và proxy `/api` sang BE, cổng 8080.
+  > Đã build arm64 local và chạy thử cặp container: trang và deep link trả 200, `/api` được proxy sang BE.
 - [ ] Push cả hai lên ECR.
+  > **Chưa push** (chờ bạn duyệt): `AWS_PROFILE=fraud-detection infra/scripts/build-images.sh --push dashboard-be dashboard-fe`.
 
 ## 9. Docker compose cho AWS
 - [ ] Tạo compose riêng cho stack-node, chạy với `--env-file /etc/fraud/instance.env`. Image tự build lấy từ ECR.

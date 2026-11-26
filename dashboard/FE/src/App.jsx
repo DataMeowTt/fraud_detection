@@ -27,12 +27,12 @@ const SESSION_START = {
   timestamp: new Date().toISOString(),
   eventType: 'SESSION_START',
   caseId: 'SYSTEM',
-  details: 'Analyst session started. Data source: ClickHouse fraud_detection (Rule + CEP decisions).',
+  details: 'Analyst session started. Data source: Athena over the Iceberg tables of fraud (Rule + CEP + ML decisions).',
 };
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('overview');
-  const [windowMinutes, setWindowMinutes] = useState(0);
+  const [windowMinutes, setWindowMinutes] = useState(10080);  // 7 simulated days
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [updatedAt, setUpdatedAt] = useState(null);
   const [audioAlerts, setAudioAlerts] = useState(true);
@@ -41,7 +41,7 @@ export default function App() {
   const [showAuditModal, setShowAuditModal] = useState(false);
   const [reviews, handleReview] = useReviews();
   const modelTelemetry = useModelTelemetry(activeTab === 'health');
-  const refreshMs = autoRefresh ? 10000 : 0;
+  const refreshMs = autoRefresh ? 60000 : 0;  // the API caches each answer for 60s (Athena)
 
   const { data: simClock } = useApi('/clock', {}, refreshMs);
 

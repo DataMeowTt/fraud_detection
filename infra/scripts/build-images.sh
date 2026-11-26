@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the project images for the stack-node (linux/arm64) and, with --push, push them to ECR.
-#   infra/scripts/build-images.sh [--push] [image ...]      images: fraud-flink dlq-tool (default: all)
+#   infra/scripts/build-images.sh [--push] [image ...]      images: fraud-flink dlq-tool dashboard-be dashboard-fe (default: all)
 # --push needs AWS_PROFILE with ECR push rights; tags: latest + the git commit.
 set -euo pipefail
 
@@ -14,13 +14,15 @@ for arg in "$@"; do
     *) IMAGES+=("$arg") ;;
   esac
 done
-[ ${#IMAGES[@]} -gt 0 ] || IMAGES=(fraud-flink dlq-tool)
+[ ${#IMAGES[@]} -gt 0 ] || IMAGES=(fraud-flink dlq-tool dashboard-be dashboard-fe)
 
 # image -> "build context|Dockerfile"
 context() {
   case "$1" in
     fraud-flink) echo "$ROOT/real-time|$ROOT/real-time/infra/flink/Dockerfile" ;;
     dlq-tool)    echo "$ROOT/real-time/services/dlq-tool|$ROOT/real-time/services/dlq-tool/Dockerfile" ;;
+    dashboard-be) echo "$ROOT/dashboard/BE|$ROOT/dashboard/BE/Dockerfile" ;;
+    dashboard-fe) echo "$ROOT/dashboard/FE|$ROOT/dashboard/FE/Dockerfile" ;;
     *) echo "unknown image: $1" >&2; exit 1 ;;
   esac
 }

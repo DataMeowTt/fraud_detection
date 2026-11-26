@@ -1,6 +1,7 @@
 """
 Fraud Detection Dashboard API: business / fraud-operations metrics read from the real-time pipeline's
-ClickHouse tables (decision_transactions, raw_transactions, accounts, dlq_records).
+Iceberg tables (Glue database fraud: decision_transactions, raw_transactions, accounts, dlq_records) through Athena.
+Answers are cached for 60s; time windows come from the Iceberg metadata (lake_stats.py).
 
 Run: uvicorn app:app --port 8000
 """

@@ -72,7 +72,7 @@ export function ErrorBanner({ error }) {
         <div className="font-bold">Cannot load data from the dashboard API</div>
         <div className="font-mono text-caption normal-case mt-0.5">{error}</div>
         <div className="text-caption normal-case mt-1 opacity-70">
-          Check that Dashboard/BE is running (uvicorn app:app --port 8000) and ClickHouse is up.
+          Check that the dashboard API (dashboard-be) is running and can reach Athena.
         </div>
       </div>
     </div>

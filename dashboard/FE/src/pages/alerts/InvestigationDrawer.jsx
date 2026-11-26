@@ -64,7 +64,8 @@ function AccountPanel({ title, account, id, unmasked }) {
 }
 
 export default function InvestigationDrawer({ alert, review, onClose, onReview, onLogAudit }) {
-  const { data, error } = useApi(`/transactions/${alert.tx_id}`);
+  // produced_at lets the API read only the hour partition holding the transaction
+  const { data, error } = useApi(`/transactions/${alert.tx_id}`, { produced_at: alert.produced_at });
   const [unmasked, setUnmasked] = useState(false);
 
   const togglePii = () => {
