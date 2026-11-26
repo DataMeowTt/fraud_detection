@@ -7,7 +7,8 @@ import time
 
 from src.generator.engine import generate
 from src.generator.pool import Pool
-from src.infra.clickhouse import get_client, insert_raw_transactions, read_accounts
+from src.infra.clickhouse import get_client, insert_raw_transactions
+from src.infra.lake import read_accounts
 from src.infra.fresh_run import start_fresh_run
 from src.infra.kafka import create_producer, send_rule, send_transaction, to_payload
 from src.settings import (
@@ -95,9 +96,9 @@ def main():
     tps_ref = [args.tps]
 
     ch_client = get_client()
-    accounts = read_accounts(ch_client)
+    accounts = read_accounts()
     if not accounts:
-        sys.exit("[pool] fraud_detection.accounts is empty — run `python -m src.generator.pool` first")
+        sys.exit("[pool] seed/accounts.parquet not found — run `python -m src.generator.pool` first")
     pool = Pool(accounts)
     print(f"[pool] loaded {len(accounts):,} accounts")
 

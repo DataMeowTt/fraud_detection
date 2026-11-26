@@ -48,7 +48,7 @@ def build_accounts() -> list[dict]:
     return accounts
 
 
-# Not stored in ClickHouse: seeded by the account id, so a merchant keeps the same merchant_id/mcc every run.
+# Not stored in the pool: seeded by the account id, so a merchant keeps the same merchant_id/mcc every run.
 def merchant_profile(account_id: str) -> tuple[str, str]:
     rng = random.Random(account_id)
     mcc = rng.choices(list(MERCHANT_MCC_WEIGHTS), weights=list(MERCHANT_MCC_WEIGHTS.values()))[0]
@@ -77,14 +77,11 @@ class Pool:
                 return account
 
 
+# AWS_PROFILE=fraud-detection python -m src.generator.pool   (writes seed/ and overwrites fraud.accounts)
 if __name__ == "__main__":
-    from src.infra.clickhouse import get_client, insert_accounts
+    from src.infra.lake import write_accounts
 
     random.seed(SEED)
     accounts = build_accounts()
-    client = get_client()
-    try:
-        insert_accounts(client, accounts)
-    finally:
-        client.close()
-    print(f"[pool] seeded {len(accounts):,} accounts → fraud_detection.accounts")
+    write_accounts(accounts)
+    print(f"[pool] seeded {len(accounts):,} accounts")

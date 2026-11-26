@@ -70,9 +70,12 @@ Nguyên tắc:
 - [x] **Retention:** đặt `retention.ms=7200000` (2 giờ) cho `transactions` và `raw-transactions`, nếu không ổ 40 GB sẽ đầy trong lần chạy 24 giờ.
 
 ## 4. Account pool và Redis
-- [ ] **`pool.py`:** khi seed thì ghi `s3://<bucket>/seed/accounts.parquet` và ghi đè bảng `fraud.accounts` bằng pyiceberg (`.overwrite()`). Chạy bằng profile `fraud-detection`. Role `local` hiện không có quyền ghi Glue/warehouse; nếu muốn dùng role này thì báo để mở thêm quyền.
-- [ ] **`read_accounts()` của generator:** đọc từ `seed/accounts.parquet` thay vì ClickHouse.
-- [ ] **`redis/scripts/load-accounts.sh`:** đọc từ `seed/accounts.parquet` thay vì ClickHouse. Cần một container nhỏ có Python + pyarrow + boto3 để ghi vào Redis.
+- [x] **`pool.py`:** khi seed thì ghi `s3://<bucket>/seed/accounts.parquet` và ghi đè bảng `fraud.accounts` bằng pyiceberg (`.overwrite()`). Chạy bằng profile `fraud-detection`. Role `local` hiện không có quyền ghi Glue/warehouse; nếu muốn dùng role này thì báo để mở thêm quyền.
+  > Code ở `transaction-generator/src/infra/lake.py` (boto3 ghi parquet, pyiceberg `.overwrite()`); chạy `AWS_PROFILE=fraud-detection python -m src.generator.pool`. Đã thử offline: 20.000 dòng, ghi đè 2 lần vào bảng Iceberg có đúng schema `accounts` vẫn 20.000 dòng. Giữ role `local` như cũ, không sửa IAM.
+  > **Chưa chạy lên AWS** (ghi S3 + Glue là thay đổi trên AWS, chờ bạn duyệt).
+- [x] **`read_accounts()` của generator:** đọc từ `seed/accounts.parquet` thay vì ClickHouse.
+- [x] **`redis/scripts/load-accounts.sh`:** đọc từ `seed/accounts.parquet` thay vì ClickHouse. Cần một container nhỏ có Python + pyarrow + boto3 để ghi vào Redis.
+  > `load-accounts.sh` cài `pyarrow`, `boto3`, `redis` (ghim version) vào `python:3.12-slim` rồi chạy `load_accounts.py`; không cần ECR repo mới. Service `redis` + `redis-init` đã thêm vào compose AWS. Đã thử end-to-end bằng Docker với S3 giả lập (moto): nạp đủ 20.000 profile, đúng format hash cũ.
 
 ## 5. transaction-generator (chạy ở laptop)
 - [ ] **`KAFKA_BOOTSTRAP_SERVERS=<PUBLIC_IP>:9094`:** `up.sh stack` in ra IP này.

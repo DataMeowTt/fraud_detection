@@ -1,3 +1,6 @@
 confluent-kafka
 clickhouse-connect
 orjson
+pyarrow
+boto3
+pyiceberg[glue,pyarrow]==0.9.1

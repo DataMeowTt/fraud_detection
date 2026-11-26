@@ -5,6 +5,9 @@ from datetime import datetime, timedelta, timezone
 KAFKA_BOOTSTRAP_SERVERS = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:29092")
 CLICKHOUSE_HOST         = os.getenv("CLICKHOUSE_HOST", "localhost")
 FLINK_URL               = os.getenv("FLINK_URL", "http://localhost:8081")
+AWS_REGION              = os.getenv("AWS_REGION", "ap-southeast-1")
+S3_BUCKET               = os.getenv("S3_BUCKET", "fraud-detection-178735647078")
+GLUE_DATABASE           = os.getenv("GLUE_DATABASE", "fraud")
 
 TRANSACTIONS_TOPIC = "transactions"
 RULES_TOPIC        = "rules-updates"

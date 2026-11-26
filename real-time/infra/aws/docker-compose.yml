@@ -53,6 +53,38 @@ services:
         condition: service_healthy
     restart: on-failure
 
+  # Feature store of the ML layer: the account profile (persona, familiar_account, avg_amount_*) per account
+  redis:
+    image: redis:7.4-alpine
+    container_name: redis
+    hostname: redis
+    command: ["redis-server", "--save", "60", "1000"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # Loads s3://$S3_BUCKET/seed/accounts.parquet into Redis; re-run after re-seeding the pool:
+  #   docker compose --env-file /etc/fraud/instance.env run --rm redis-init
+  redis-init:
+    image: python:3.12-slim
+    container_name: redis-init
+    environment:
+      S3_BUCKET: ${S3_BUCKET}
+      AWS_REGION: ${AWS_REGION}
+      REDIS_HOST: redis
+    volumes:
+      - ./redis:/scripts:ro
+    entrypoint: ["/bin/sh", "/scripts/load-accounts.sh"]
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: "no"
+
   jobmanager:
     image: ${ECR_REGISTRY}/fraud-detection/fraud-flink:${IMAGE_TAG:-latest}
     container_name: jobmanager
@@ -121,6 +153,7 @@ services:
         metrics.reporter.prom.port: 9249
     depends_on:
       - jobmanager
+      - redis
     restart: unless-stopped
 
   # One-shot: puts the job jar baked into the image on the JobManager (/jars), where fresh_run finds it
@@ -136,3 +169,4 @@ services:
 
 volumes:
   kafka-data:
+  redis-data:

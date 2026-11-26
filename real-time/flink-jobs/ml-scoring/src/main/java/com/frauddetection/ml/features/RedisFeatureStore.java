@@ -15,7 +15,7 @@ import java.util.stream.Collectors;
 
 /**
  * Features the ML layer reads from Redis instead of computing them: {@link #profile}, the account pool row of the
- * source account, loaded from ClickHouse fraud_detection.accounts by infra/redis/scripts/load-accounts.sh:
+ * source account, loaded from s3://$S3_BUCKET/seed/accounts.parquet by infra/redis/scripts/load-accounts.sh:
  * <pre>
  *   account:&lt;account_id&gt;  hash  persona, familiar_account (comma-separated ids), avg_amount_24h / 7d / 30d
  * </pre>
