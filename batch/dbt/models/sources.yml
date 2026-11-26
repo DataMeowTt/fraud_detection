@@ -1,0 +1,11 @@
+version: 2
+
+sources:
+  - name: silver
+    schema: "{{ env_var('SILVER_DB', 'fraud_silver') }}"
+    tables:
+      - name: transactions
+      - name: ml_features
+      - name: accounts
+      - name: dlq_records
+      - name: quality_checks

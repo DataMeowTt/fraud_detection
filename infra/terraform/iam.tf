@@ -75,7 +75,18 @@ data "aws_iam_policy_document" "stack" {
   }
 }
 
-# ── batch-node: compaction, Silver/Gold (used later) ──────────────────────────────────────────
+# ── batch-node: Bronze compaction + Silver (Spark), Gold (dbt on Athena), daily report ───────────
+locals {
+  batch_databases = concat([aws_glue_catalog_database.fraud.name], [for d in aws_glue_catalog_database.batch : d.name])
+  batch_glue_arns = concat(
+    ["arn:aws:glue:${var.aws_region}:${local.account_id}:catalog"],
+    flatten([for db in local.batch_databases : [
+      "arn:aws:glue:${var.aws_region}:${local.account_id}:database/${db}",
+      "arn:aws:glue:${var.aws_region}:${local.account_id}:table/${db}/*",
+    ]]),
+  )
+}
+
 data "aws_iam_policy_document" "batch" {
   statement {
     sid       = "ListBucket"
@@ -83,9 +94,12 @@ data "aws_iam_policy_document" "batch" {
     resources = [local.bucket_arn]
   }
   statement {
-    sid       = "ReadWriteWarehouse"
-    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"]
-    resources = ["${local.bucket_arn}/warehouse/*"]
+    sid     = "ReadWriteWarehouseResultsReportsLogs"
+    actions = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"]
+    resources = [
+      "${local.bucket_arn}/warehouse/*", "${local.bucket_arn}/athena-results/*",
+      "${local.bucket_arn}/reports/*", "${local.bucket_arn}/batch-logs/*",
+    ]
   }
   statement {
     sid       = "ReadInputs"
@@ -94,8 +108,18 @@ data "aws_iam_policy_document" "batch" {
   }
   statement {
     sid       = "GlueTables"
-    actions   = ["glue:*Database*", "glue:*Table*", "glue:GetCatalog"]
-    resources = local.glue_arns
+    actions   = ["glue:GetCatalog", "glue:*Database*", "glue:*Table*", "glue:*Partition*"]
+    resources = local.batch_glue_arns
+  }
+  statement {
+    sid       = "AthenaDbt"
+    actions   = local.athena_actions
+    resources = [aws_athena_workgroup.batch["dbt"].arn, local.athena_arns[1]]
+  }
+  statement {
+    sid       = "AthenaListWorkGroups"
+    actions   = ["athena:ListWorkGroups", "athena:ListDataCatalogs"]
+    resources = ["*"]
   }
   statement {
     sid       = "ReadSecrets"

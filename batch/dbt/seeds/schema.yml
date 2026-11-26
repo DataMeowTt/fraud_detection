@@ -1,0 +1,11 @@
+version: 2
+
+seeds:
+  - name: dim_fraud_pattern
+    columns:
+      - name: fraud_pattern
+        data_tests: [unique, not_null]
+  - name: dim_mcc
+    columns:
+      - name: mcc
+        data_tests: [unique, not_null]

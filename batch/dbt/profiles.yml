@@ -1,0 +1,23 @@
+# athena: the batch-node (instance role credentials). trino: local tests against a Trino memory catalog.
+fraud:
+  target: "{{ env_var('DBT_TARGET', 'athena') }}"
+  outputs:
+    athena:
+      type: athena
+      region_name: "{{ env_var('AWS_REGION', 'ap-southeast-1') }}"
+      database: awsdatacatalog
+      schema: "{{ env_var('GOLD_DB', 'fraud_gold') }}"
+      work_group: "{{ env_var('ATHENA_DBT_WORKGROUP', 'fraud-detection-dbt') }}"
+      s3_staging_dir: "s3://{{ env_var('S3_BUCKET', 'unset') }}/athena-results/dbt/"
+      s3_data_dir: "s3://{{ env_var('S3_BUCKET', 'unset') }}/warehouse/{{ env_var('GOLD_DB', 'fraud_gold') }}.db/"
+      s3_data_naming: table_unique
+      threads: 4
+    trino:
+      type: trino
+      method: none
+      user: dbt
+      host: localhost
+      port: "{{ env_var('TRINO_PORT', '8090') | int }}"
+      database: memory
+      schema: fraud_gold
+      threads: 1

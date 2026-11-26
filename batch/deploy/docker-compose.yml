@@ -1,0 +1,67 @@
+# batch-node: Airflow 3 (LocalExecutor, Postgres metadata) running the fraud_daily DAG.
+# Started by start.sh with --env-file /etc/fraud/instance.env. The Spark jobs run inside the scheduler
+# container (LocalExecutor), so it gets the node's memory.
+x-airflow: &airflow
+  image: ${ECR_REGISTRY}/fraud-detection/batch:${IMAGE_TAG:-latest}
+  environment:
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?set by start.sh}
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"   # UI only reachable through tunnel.sh airflow
+    AIRFLOW__CORE__PARALLELISM: "4"
+    AWS_REGION: ${AWS_REGION}
+    AWS_DEFAULT_REGION: ${AWS_REGION}
+    S3_BUCKET: ${S3_BUCKET}
+    WAREHOUSE: ${WAREHOUSE}
+    BRONZE_DB: ${GLUE_DATABASE}
+    ATHENA_DBT_WORKGROUP: ${ATHENA_DBT_WORKGROUP:-fraud-detection-dbt}
+    REPORT_URI: s3://${S3_BUCKET}/reports/daily
+    SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-44g}
+    SPARK_SHUFFLE_PARTITIONS: "200"
+  volumes:
+    - ./logs:/opt/airflow/logs
+  depends_on:
+    postgres:
+      condition: service_healthy
+    airflow-init:
+      condition: service_completed_successfully
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 5s
+      retries: 20
+
+  airflow-init:
+    <<: *airflow
+    command: ["db", "migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  airflow-apiserver:
+    <<: *airflow
+    command: ["api-server"]
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8080/api/v2/version"]
+      interval: 10s
+      retries: 30
+
+  airflow-scheduler:
+    <<: *airflow
+    command: ["scheduler"]
+
+  airflow-dag-processor:
+    <<: *airflow
+    command: ["dag-processor"]

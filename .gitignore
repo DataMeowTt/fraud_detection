@@ -91,4 +91,3 @@ logs/
 
 .metals/
 .claude/settings.local.json
-batch/

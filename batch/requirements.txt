@@ -1,0 +1,5 @@
+# Installed next to Airflow in the batch image (dbt has its own venv, see Dockerfile)
+pyspark==3.5.6
+setuptools        # distutils, which pyspark 3.5 still imports on Python >= 3.12
+pandas==2.2.3
+boto3

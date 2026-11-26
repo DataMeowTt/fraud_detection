@@ -94,3 +94,34 @@ variable "compose_version" {
   type    = string
   default = "v2.29.7"
 }
+
+variable "athena_dbt_cutoff_gb" {
+  type        = number
+  default     = 50
+  description = "Max data one dbt (batch Gold) query may scan"
+}
+
+variable "athena_bi_cutoff_gb" {
+  type        = number
+  default     = 1
+  description = "Max data one Power BI query may scan"
+}
+
+# Nightly batch run: EventBridge Scheduler launches the batch-node, which processes yesterday and terminates.
+# Off by default: enable once the batch image and deploy/batch/ are uploaded, or the node boots for nothing.
+variable "batch_schedule_enabled" {
+  type    = bool
+  default = false
+}
+
+variable "batch_schedule_cron" {
+  type        = string
+  default     = "cron(30 0 * * ? *)"
+  description = "When the nightly batch-node starts, in Asia/Ho_Chi_Minh time"
+}
+
+variable "batch_ttl_hours" {
+  type        = number
+  default     = 3
+  description = "Safety TTL of the scheduled batch-node (it normally powers off when the DAG ends)"
+}

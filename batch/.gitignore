@@ -1,0 +1,9 @@
+# dbt artifacts
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+dbt/.user.yml
+
+# Airflow logs when running deploy/ locally
+deploy/logs/
+deploy/.jwt-secret

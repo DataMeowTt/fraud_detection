@@ -1,0 +1,24 @@
+version: 2
+
+# Tests here only look at the batch day (data_tests +where in dbt_project.yml), so Athena scans stay small.
+models:
+  - name: fact_alert
+    columns:
+      - name: tx_id
+        data_tests: [not_null]
+      - name: outcome
+        data_tests:
+          - accepted_values: {arguments: {values: [TP, FP, FN]}}
+  - name: mart_detection_daily
+    columns:
+      - name: decided_by
+        data_tests:
+          - accepted_values: {arguments: {values: [RULE, CEP, ML, UNSCORED, NO_DECISION]}}
+  - name: mart_ml_threshold
+    columns:
+      - name: threshold
+        data_tests: [not_null]
+  - name: mart_feature_drift
+    columns:
+      - name: feature
+        data_tests: [not_null]

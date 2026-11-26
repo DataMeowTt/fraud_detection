@@ -49,3 +49,15 @@ output "local_role_arn" {
 output "ssm_parameters" {
   value = [for p in aws_ssm_parameter.secret : p.name]
 }
+
+output "batch_glue_databases" {
+  value = [for d in aws_glue_catalog_database.batch : d.name]
+}
+
+output "batch_athena_workgroups" {
+  value = { for k, w in aws_athena_workgroup.batch : k => w.name }
+}
+
+output "powerbi_user" {
+  value = aws_iam_user.powerbi.name
+}

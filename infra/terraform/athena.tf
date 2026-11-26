@@ -24,3 +24,31 @@ resource "aws_athena_workgroup" "fraud" {
     }
   }
 }
+
+# Batch Gold (dbt) and Power BI get their own workgroups: dbt scans a whole Silver day per model (up to a
+# few GB on a 24 h benchmark day), Power BI only reads the small Gold marts.
+resource "aws_athena_workgroup" "batch" {
+  for_each = {
+    dbt = var.athena_dbt_cutoff_gb
+    bi  = var.athena_bi_cutoff_gb
+  }
+  name          = "${var.project}-${each.key}"
+  force_destroy = true
+
+  configuration {
+    enforce_workgroup_configuration    = true
+    publish_cloudwatch_metrics_enabled = false
+    bytes_scanned_cutoff_per_query     = each.value * 1024 * 1024 * 1024
+
+    engine_version {
+      selected_engine_version = "Athena engine version 3"
+    }
+
+    result_configuration {
+      output_location = "s3://${aws_s3_bucket.data.bucket}/athena-results/${each.key}/"
+      encryption_configuration {
+        encryption_option = "SSE_S3"
+      }
+    }
+  }
+}

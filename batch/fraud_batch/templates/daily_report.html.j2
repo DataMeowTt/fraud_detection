@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Báo cáo gian lận {{ day }}</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", Arial, sans-serif; color: #1f2933; background: #fff;
+         max-width: 920px; margin: 0 auto; padding: 24px 16px; line-height: 1.5; }
+  h1 { font-size: 24px; margin: 0 0 4px; color: #1f3864; }
+  h2 { font-size: 18px; margin: 28px 0 8px; color: #1f3864; border-bottom: 1px solid #d9e2ec; padding-bottom: 4px; }
+  .meta { color: #52606d; font-size: 14px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; margin: 6px 0; }
+  th, td { border: 1px solid #d9e2ec; padding: 5px 8px; text-align: left; }
+  th { background: #f0f4f8; }
+  td.num { text-align: right; white-space: nowrap; }
+  .box { background: #f0f4f8; border-left: 4px solid #1f3864; padding: 8px 14px; margin: 12px 0; }
+  .reco { border-left-color: #c05621; background: #fffaf0; }
+  .empty { color: #7b8794; font-style: italic; }
+</style>
+</head>
+<body>
+<h1>Báo cáo gian lận cuối ngày {{ day }}</h1>
+{% if not has_data %}
+<p class="box">{{ headline }}</p>
+{% else %}
+<p class="meta">Dữ liệu mô phỏng: {{ sim_range }} · So sánh với các ngày: {{ history_days }}</p>
+
+<div class="box">
+  <strong>Tóm tắt</strong>
+  <ul>{% for h in highlights %}<li>{{ h }}</li>{% endfor %}</ul>
+</div>
+
+<h2>1. Hiệu quả phát hiện</h2>
+<table>
+  <tr><th>Chỉ số</th><th>Hôm nay</th><th>7 ngày trước</th><th>Thay đổi</th></tr>
+  {% for k in kpis %}
+  <tr><td>{{ k.label }}</td><td class="num">{{ k.value }}</td><td class="num">{{ k.baseline }}</td><td class="num">{{ k.delta }}</td></tr>
+  {% endfor %}
+</table>
+
+<h2>2. Điểm yếu</h2>
+{% if weak_patterns %}
+<table>
+  <tr><th>Pattern recall thấp nhất</th><th>Tầng thiết kế</th><th>Số gian lận</th><th>Recall</th><th>Thay đổi</th></tr>
+  {% for p in weak_patterns %}
+  <tr><td>{{ p.pattern }}</td><td>{{ p.layer }}</td><td class="num">{{ p.n_fraud }}</td><td class="num">{{ p.recall }}</td><td class="num">{{ p.delta }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}<p class="empty">Chưa đủ dữ liệu để xếp hạng pattern.</p>{% endif %}
+<p>Gian lận bị bắt sai tầng: <strong>{{ n_wrong_layer }}</strong> giao dịch.</p>
+<p>Giờ (mô phỏng) có tỉ lệ gian lận cao nhất:
+  {% for h in hours.peak %}{{ h.hour }} ({{ h.fraud_rate }}){{ ", " if not loop.last }}{% endfor %}.
+  {% if hours.weak %}Giờ hệ thống yếu nhất:
+  {% for h in hours.weak %}{{ h.hour }} (recall {{ h.recall }}){{ ", " if not loop.last }}{% endfor %}.{% endif %}</p>
+
+<h2>3. Model ML</h2>
+<p>Recall trên các pattern dành cho ML: <strong>{{ ml.recall_fmt }}</strong> {{ ml.delta }}.
+{% if ml.best %} Ngưỡng cho F1 cao nhất trong ngày: <strong>{{ ml.best.threshold }}</strong>
+(precision {{ ml.best.precision }}, recall {{ ml.best.recall }}, F1 {{ ml.best.f1 }}).{% endif %}</p>
+{% if ml.table %}
+<table>
+  <tr><th>Ngưỡng</th><th>Precision</th><th>Recall</th><th>Số cảnh báo</th></tr>
+  {% for r in ml.table %}
+  <tr><td>{{ r.threshold }}</td><td class="num">{{ r.precision }}</td><td class="num">{{ r.recall }}</td><td class="num">{{ r.alerts }}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+{% if drift %}
+<p>Feature bất thường (PSI &gt; 0,25 so với ngày trước, hoặc thiếu &gt; 20%):</p>
+<table>
+  <tr><th>Feature</th><th>PSI</th><th>Tỉ lệ thiếu</th><th>Trung bình</th></tr>
+  {% for d in drift %}
+  <tr><td>{{ d.feature }}</td><td class="num">{{ d.psi }}</td><td class="num">{{ d.null_rate }}</td><td class="num">{{ d.mean }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}<p>Không có feature nào drift hoặc thiếu dữ liệu bất thường.</p>{% endif %}
+
+<h2>4. Tài khoản nghi là mule</h2>
+{% if mules %}
+<table>
+  <tr><th>Tài khoản</th><th>Nạn nhân</th><th>Người gửi</th><th>Tiền gian lận nhận</th><th>Tiền lọt</th><th>Bị gắn cờ</th><th>Trong pool</th></tr>
+  {% for m in mules %}
+  <tr><td>{{ m.account }}</td><td class="num">{{ m.victims }}</td><td class="num">{{ m.senders }}</td><td class="num">{{ m.amount_fraud }}</td><td class="num">{{ m.leaked }}</td><td class="num">{{ m.caught }}</td><td>{{ m.pool }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}<p class="empty">Không có tài khoản nhận tiền gian lận qua P2P.</p>{% endif %}
+
+<h2>5. Phân khúc khách hàng</h2>
+<table>
+  <tr><th>Bị nhắm nhiều nhất</th><th>Tỉ lệ tài khoản là nạn nhân</th><th>Tiền mất</th></tr>
+  {% for s in segments.targeted %}
+  <tr><td>{{ s.segment }}</td><td class="num">{{ s.rate }}</td><td class="num">{{ s.lost }}</td></tr>
+  {% endfor %}
+</table>
+<table>
+  <tr><th>Bị cảnh báo nhầm nhiều nhất</th><th>Tỉ lệ cảnh báo nhầm / giao dịch</th></tr>
+  {% for s in segments.false_alarm %}
+  <tr><td>{{ s.segment }}</td><td class="num">{{ s.rate }}</td></tr>
+  {% endfor %}
+</table>
+
+<h2>6. Vận hành và chất lượng dữ liệu</h2>
+<p>Độ trễ p99 cao nhất: <strong>{{ ops.worst_p99 }} ms</strong>
+{% if ops.worst_hour %}lúc {{ ops.worst_hour }} (tầng {{ ops.worst_layer }}){% endif %}.
+Vượt SLA 1 giây: {{ ops.over_sla }} giao dịch ({{ ops.over_sla_rate }}). DLQ: {{ ops.dlq_total_fmt }} bản ghi.</p>
+{% if ops.dlq %}
+<table>
+  <tr><th>DLQ (stage:lỗi)</th><th>Số bản ghi</th></tr>
+  {% for d in ops.dlq %}<tr><td>{{ d.name }}</td><td class="num">{{ d.count }}</td></tr>{% endfor %}
+</table>
+{% endif %}
+{% if ops.failed_checks %}
+<table>
+  <tr><th>Luật kiểm tra không đạt</th><th>Mức</th><th>Giá trị</th><th>Ngưỡng</th></tr>
+  {% for c in ops.failed_checks %}<tr><td>{{ c.name }}</td><td>{{ c.level }}</td><td class="num">{{ c.value }}</td><td class="num">{{ c.threshold }}</td></tr>{% endfor %}
+</table>
+{% endif %}
+
+<h2>7. Khuyến nghị</h2>
+<div class="box reco"><ul>{% for r in recommendations %}<li>{{ r }}</li>{% endfor %}</ul></div>
+{% endif %}
+</body>
+</html>

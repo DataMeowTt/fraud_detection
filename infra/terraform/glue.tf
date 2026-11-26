@@ -5,3 +5,11 @@ resource "aws_glue_catalog_database" "fraud" {
   description  = "Iceberg tables of the fraud detection platform"
   location_uri = "s3://${aws_s3_bucket.data.bucket}/warehouse/fraud.db"
 }
+
+# Batch layer: Silver (Spark) and Gold (dbt on Athena), both Iceberg under warehouse/.
+resource "aws_glue_catalog_database" "batch" {
+  for_each     = toset(["fraud_silver", "fraud_gold"])
+  name         = each.key
+  description  = each.key == "fraud_silver" ? "Cleaned, joined transactions (batch Silver)" : "Marts and daily report for Power BI (batch Gold)"
+  location_uri = "s3://${aws_s3_bucket.data.bucket}/warehouse/${each.key}.db"
+}

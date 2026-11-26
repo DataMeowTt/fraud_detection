@@ -1,0 +1,48 @@
+# Gold layer (fraud_gold) built on Athena from Silver (fraud_silver), one batch day per run:
+#   dbt build --vars '{batch_date: 2026-11-26}'
+# Marts are incremental: each run deletes then re-inserts its batch_date, so re-running a day is safe.
+name: fraud_gold
+version: "1.0.0"
+profile: fraud
+config-version: 2
+
+model-paths: [models]
+seed-paths: [seeds]
+macro-paths: [macros]
+test-paths: [tests]
+
+vars:
+  batch_date: null
+  sla_ms: 1000
+  ml_features: [
+    tx_count_1h, tx_count_3h, hour_of_day, is_credit, is_gambling,
+    log_amount_ratio_24h, log_amount_ratio_7d, log_amount_ratio_30d,
+    time_since_last_tx_sec, distance_from_last_km, ip_changed,
+    is_new_target, same_target_count_1h, target_receiving_3h,
+    session_duration, failed_pin_count, failed_login_count,
+    persona_code, is_p2p, is_jewelry,
+    retiree_merchant_ratio, risky_merchant_ratio, new_target_ratio, credit_spend_ratio_3h,
+  ]
+
+models:
+  fraud_gold:
+    +table_type: iceberg
+    +format: parquet
+    dims:
+      +materialized: table
+    marts:
+      +materialized: incremental
+      +incremental_strategy: append
+      +partitioned_by: [batch_date]
+      +pre-hook: "{{ delete_batch_date() }}"
+
+seeds:
+  fraud_gold:
+    dim_mcc:
+      +column_types:
+        mcc: varchar
+
+data_tests:
+  fraud_gold:
+    marts:
+      +where: "batch_date = date '{{ var(\"batch_date\") }}'"

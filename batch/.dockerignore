@@ -1,0 +1,9 @@
+legacy_social
+tests
+**/__pycache__
+dbt/target
+dbt/logs
+dbt/dbt_packages
+deploy
+*.md
+.DS_Store

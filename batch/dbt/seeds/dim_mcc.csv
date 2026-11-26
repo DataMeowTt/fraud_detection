@@ -1,0 +1,9 @@
+mcc,mcc_group,is_high_risk
+5411,Grocery,false
+5812,Restaurant,false
+5999,Retail,false
+5541,Fuel,false
+4814,Telecom,false
+4900,Utilities,false
+7995,Gambling,true
+5944,Jewelry,true

@@ -1,0 +1,15 @@
+fraud_pattern,intended_layer,typical_time,description
+NONE,,,Giao dịch bình thường
+HIGH_AMOUNT_SINGLE,RULE,ANY,Một giao dịch số tiền rất lớn
+JAILBROKEN_DEVICE,RULE,ANY,Giao dịch từ thiết bị đã jailbreak/root
+SHORT_SESSION,RULE,ANY,Phiên đăng nhập quá ngắn rồi chuyển tiền
+NEW_DEVICE,RULE,ANY,Thiết bị mới kèm số tiền lớn
+BLACKLISTED_TARGET,CEP,ANY,Chuyển tiền tới tài khoản trong danh sách đen
+IMPOSSIBLE_TRAVEL,CEP,ANY,Hai giao dịch ở hai nơi quá xa trong thời gian ngắn
+RAPID_FANOUT,CEP,ANY,Chuyển nhanh tới nhiều người nhận khác nhau
+BRUTE_FORCE,CEP,NIGHT,Nhiều lần sai PIN/đăng nhập rồi giao dịch
+SOFT_TAKEOVER,ML,NIGHT,Chiếm quyền tài khoản kín đáo
+SCAM_TRANSFER,ML,DAY,Lừa đảo để nạn nhân tự chuyển tiền
+CARD_TAKEOVER,ML,ANY,Chiếm thẻ và chi tiêu tại merchant rủi ro
+NEAR_BRUTE_FORCE,ML,NIGHT,Sai PIN/đăng nhập ngay dưới ngưỡng luật
+SLOW_DRAIN,ML,ANY,Rút dần từng khoản nhỏ
