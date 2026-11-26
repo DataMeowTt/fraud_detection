@@ -1,6 +1,6 @@
-# Every run restarts the simulated clock at START_DATE, so the previous run's data and Flink state
-# would overlap it on the event-time axis. A run starts from: no Flink job, empty topics, empty result
-# tables, then a freshly submitted job. The account pool is kept.
+# A run starts from: no Flink job, empty topics, then a freshly submitted job (empty state). The Iceberg tables keep
+# every run: runs never share simulated time (START_DATE in settings.py), so they are told apart by it.
+# The account pool is kept.
 import json
 import time
 import urllib.request
@@ -29,8 +29,6 @@ EXTRA_TOPIC_CONFIG = {
     "transactions": {"message.timestamp.type": "LogAppendTime", "retention.ms": SHORT_RETENTION_MS},
     "raw-transactions": {"retention.ms": SHORT_RETENTION_MS},
 }
-
-RESULT_TABLES = ["decision_transactions", "raw_transactions", "dlq_records", "enriched_transactions"]
 
 
 def flink(path: str, method: str = "GET", body: dict | None = None) -> dict:
@@ -92,16 +90,11 @@ def recreate_topics() -> None:
     print(f"[reset] recreated Kafka topics: {', '.join(TOPICS)}")
 
 
-def truncate_results(ch_client) -> None:
-    for table in RESULT_TABLES:
-        ch_client.command(f"TRUNCATE TABLE IF EXISTS fraud_detection.{table}")
-    print(f"[reset] truncated ClickHouse tables: {', '.join(RESULT_TABLES)}")
-
-
 def submit_job() -> None:
     jars = [j for j in flink("/jars")["files"] if j["name"].startswith(FLINK_JAR_PREFIX)]
     if not jars:
-        raise RuntimeError(f"no {FLINK_JAR_PREFIX} jar uploaded to Flink at {FLINK_URL} — run `make up` first")
+        raise RuntimeError(f"no {FLINK_JAR_PREFIX} jar on Flink at {FLINK_URL}: is infra/scripts/tunnel.sh flink "
+                           f"open, and did the stack-node's flink-jar-upload service run?")
     jar = max(jars, key=lambda j: j["uploaded"])
     job_id = flink(f"/jars/{jar['id']}/run", method="POST", body={})["jobid"]
 
@@ -113,8 +106,7 @@ def submit_job() -> None:
     print(f"[reset] submitted {FLINK_JOB_NAME} ({job_id}) from {jar['name']} with empty state")
 
 
-def start_fresh_run(ch_client) -> None:
+def start_fresh_run() -> None:
     cancel_jobs()
     recreate_topics()
-    truncate_results(ch_client)
     submit_job()

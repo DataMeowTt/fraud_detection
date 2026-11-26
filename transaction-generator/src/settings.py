@@ -2,27 +2,51 @@ import os
 from datetime import datetime, timedelta, timezone
 
 # ── Connections ──────────────────────────────────────────────
-KAFKA_BOOTSTRAP_SERVERS = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:29092")
-CLICKHOUSE_HOST         = os.getenv("CLICKHOUSE_HOST", "localhost")
+# stack-node: <PUBLIC_IP>:9094 (printed by infra/scripts/up.sh stack); Flink REST through infra/scripts/tunnel.sh flink
+KAFKA_BOOTSTRAP_SERVERS = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9094")
 FLINK_URL               = os.getenv("FLINK_URL", "http://localhost:8081")
 AWS_REGION              = os.getenv("AWS_REGION", "ap-southeast-1")
 S3_BUCKET               = os.getenv("S3_BUCKET", "fraud-detection-178735647078")
 GLUE_DATABASE           = os.getenv("GLUE_DATABASE", "fraud")
+ATHENA_WORKGROUP        = os.getenv("ATHENA_WORKGROUP", "fraud-detection")
 
-TRANSACTIONS_TOPIC = "transactions"
+TRANSACTIONS_TOPIC     = "transactions"
+RAW_TRANSACTIONS_TOPIC = "raw-transactions"
 RULES_TOPIC        = "rules-updates"
 
 # ── Run ──────────────────────────────────────────────────────
 SEED               = 42
 QUEUE_BUFFER_TICKS = 5
-# Ticks sent before the run to warm Kafka/Flink up: decided by Flink but never written to ClickHouse.
+# Ticks sent before the run to warm Kafka/Flink up: decided by Flink but never written to the tables.
 WARMUP_TICKS       = 10
 TPS_CONTROL_PATH   = "/tmp/tps_control"
 
 # The simulated clock runs in Vietnam local time; timestamps are emitted in UTC.
 LOCAL_TZ      = timezone(timedelta(hours=7))
-START_DATE    = datetime(2026, 1, 1, tzinfo=LOCAL_TZ)
 TICKS_PER_DAY = 60  # 1 tick = 1 real second = 24 simulated minutes
+SIM_SPEED     = 86_400 // TICKS_PER_DAY  # simulated seconds per real second
+
+# Iceberg keeps every run and there is no run_id, so runs must never share simulated time. The simulated clock is a
+# continuous function of real time (SIM_EPOCH at REAL_EPOCH, then SIM_SPEED x faster), and a run starts at the next
+# local midnight after "now" on that clock: a later run always starts after an earlier one has ended.
+SIM_EPOCH  = datetime(2026, 1, 1, tzinfo=LOCAL_TZ)
+REAL_EPOCH = datetime(2026, 11, 26, tzinfo=timezone.utc)
+
+
+def real_to_sim(real: datetime) -> datetime:
+    return SIM_EPOCH + (real - REAL_EPOCH) * SIM_SPEED
+
+
+def sim_to_real(sim: datetime) -> datetime:
+    return REAL_EPOCH + (sim - SIM_EPOCH) / SIM_SPEED
+
+
+def next_sim_midnight(real: datetime) -> datetime:
+    sim = real_to_sim(real).astimezone(LOCAL_TZ)
+    return sim.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+
+
+START_DATE = next_sim_midnight(datetime.now(timezone.utc))
 
 # Normal tx per tick (fraud comes on top and is not counted).
 MIN_THROUGHPUT = 300

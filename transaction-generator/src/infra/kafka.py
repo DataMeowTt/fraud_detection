@@ -3,11 +3,11 @@ from datetime import datetime, timezone
 import orjson
 from confluent_kafka import Producer
 
-from src.settings import RULES_TOPIC, TRANSACTIONS_TOPIC
+from src.settings import RAW_TRANSACTIONS_TOPIC, RULES_TOPIC, TRANSACTIONS_TOPIC
 
 LABEL_FIELDS = ("is_fraud", "fraud_pattern", "fraud_event_id", "noise")
 
-# Flink still decides warmup txs but drops the decisions before its ClickHouse sink.
+# Flink still decides warmup txs but drops the decisions before its Iceberg sinks.
 WARMUP_HEADER = ("x-warmup", b"1")
 
 
@@ -33,6 +33,15 @@ def send_transaction(producer: Producer, payload: dict, warmup: bool = False) ->
                      value=orjson.dumps(payload), headers=[WARMUP_HEADER] if warmup else None)
     producer.poll(0)
     return produced_at
+
+
+# Ground truth: the payload exactly as sent to "transactions" (same produced_at) + its label, for Flink to sink into
+# Iceberg fraud.raw_transactions. Never read by the detection pipeline.
+def send_raw_transaction(producer: Producer, payload: dict, tx: dict) -> None:
+    labelled = {**payload, "is_fraud": tx["is_fraud"], "fraud_pattern": tx["fraud_pattern"]}
+    producer.produce(RAW_TRANSACTIONS_TOPIC, key=payload["source_account"]["source_account_id"].encode(),
+                     value=orjson.dumps(labelled))
+    producer.poll(0)
 
 
 def send_rule(producer: Producer, rule: dict) -> None:

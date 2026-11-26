@@ -1,8 +1,9 @@
 # Transaction Generator
 
-Synthetic banking transaction producer for the fraud detection platform. It publishes transactions to
-the Kafka `transactions` topic and writes every transaction, with its ground-truth label, to
-ClickHouse `fraud_detection.raw_transactions` so the Flink pipeline's decisions can be evaluated.
+Synthetic banking transaction producer for the fraud detection platform. It runs on the laptop and publishes
+transactions to the Kafka `transactions` topic of the AWS stack-node, plus every transaction with its ground-truth
+label to `raw-transactions`, which Flink sinks into the Iceberg table `fraud.raw_transactions` so the pipeline's
+decisions can be evaluated (through Athena).
 
 ## Layout
 
@@ -18,9 +19,10 @@ src/
     fraud.py              one function per fraud scenario
     engine.py             one tick = N normal (hourly curve) + fraud, sorted by event time
   infra/
-    kafka.py              producer, payload without labels, produced_at stamping
-    clickhouse.py         account pool + ground-truth reads/writes
-    fresh_run.py          resets Flink job, Kafka topics, result tables before a run
+    kafka.py              producer, payload without labels, produced_at stamping, labelled copy (raw-transactions)
+    lake.py               account pool: s3://<bucket>/seed/accounts.parquet + Iceberg fraud.accounts
+    athena.py             Athena client + the run's time window for the reports
+    fresh_run.py          resets the Flink job and Kafka topics before a run
   reports/
     latency.py            end-to-end latency (avg, percentiles, slowest decisions)
     fraud_eval.py         detection / false-positive rate, detection per fraud_pattern
@@ -62,13 +64,15 @@ src/
 - `event_timestamp` is the simulated time (UTC); `produced_at` is wall-clock time right before `produce()`,
   used for end-to-end latency.
 - `merchant_id` / `mcc` are only set for `P2M`. Target account attributes (e.g. its age) are not in the payload:
-  the ML layer enriches them from `fraud_detection.accounts`. `ME2ME` means the owner
+  the ML layer enriches them from the account pool (Redis). `ME2ME` means the owner
   is on both sides (own e-wallet top-up, ATM withdrawal), so the target is the source account.
-- Message key: `source_account_id`. `is_fraud` / `fraud_pattern` exist only in ClickHouse.
+- Message key: `source_account_id`. `is_fraud` / `fraud_pattern` are only on `raw-transactions` (same payload, same
+  `produced_at`, plus the two labels); the detection pipeline never reads that topic.
 
 ## Account pool
 
-20,000 accounts in `fraud_detection.accounts`:
+20,000 accounts in `s3://<bucket>/seed/accounts.parquet` (read by the generator and the Redis loader) and the
+Iceberg table `fraud.accounts`:
 
 | Field | Meaning |
 |---|---|
@@ -85,6 +89,10 @@ src/
 
 ## Normal traffic
 
+- **Simulated date**: Iceberg keeps every run and there is no run_id, so runs must not share simulated time.
+  The simulated clock is a continuous function of real time (`SIM_EPOCH` at `REAL_EPOCH`, then 1,440× faster) and a
+  run starts at the next local midnight of that clock (`START_DATE` in `settings.py`): a later run always starts
+  after an earlier one ended. The price: dates move ~4 simulated years per real day.
 - **Time of day**: 1 tick = 1 real second = 24 simulated minutes, so one simulated day = 60 ticks
   (`TICKS_PER_DAY`). Normal tx per tick = `MIN_THROUGHPUT` (300) + (`MAX_THROUGHPUT` (7,000) − 300) ×
   `HOUR_LOAD[local hour]`: lunch 11–13h hits the max, 2–4h sits at the min. Fraud is added on top and not
@@ -158,51 +166,53 @@ Sent to `rules-updates` before the first transaction (`RULES` in `settings.py`):
 
 ## Run
 
-The real-time stack must be running first (`cd ../real-time && make up`).
+The stack-node must be running (`infra/scripts/up.sh stack`, which prints its public IP) with the Flink tunnel open
+(`infra/scripts/tunnel.sh flink`). AWS credentials: `AWS_PROFILE=fraud-detection`.
 
 ```bash
-# Docker (joins the real-time stack's network infra_default)
-docker compose run --rm transaction-generator python -m src.generator.pool   # seed the pool, once
-(cd ../real-time && make redis-load)                                          # copy the pool into Redis (ML features)
-docker compose up -d --build                                                  # hourly throughput curve
-docker compose run --rm transaction-generator python -m src.main --ticks 60   # one simulated day, then stop
-docker compose run --rm transaction-generator python -m src.main --tps 500    # fixed 500 normal tx/tick
-
-# Local
 pip install -r requirements.txt
-python -m src.generator.pool
-python -m src.main --ticks 60
+export AWS_PROFILE=fraud-detection KAFKA_BOOTSTRAP_SERVERS=<PUBLIC_IP>:9094
+python -m src.generator.pool          # seed the pool (S3 + fraud.accounts), once; then on the node:
+                                      #   docker compose --env-file /etc/fraud/instance.env run --rm redis-init
+python -m src.main --ticks 60         # one simulated day, then stop
+python -m src.main --tps 500          # fixed 500 normal tx/tick
+# or in Docker: docker compose run --rm transaction-generator python -m src.main --ticks 60
 ```
 
-Local defaults: `KAFKA_BOOTSTRAP_SERVERS=localhost:29092`, `CLICKHOUSE_HOST=localhost`,
-`FLINK_URL=http://localhost:8081`.
+Defaults: `KAFKA_BOOTSTRAP_SERVERS=localhost:9094`, `FLINK_URL=http://localhost:8081`, `S3_BUCKET`, `AWS_REGION`,
+`GLUE_DATABASE`, `ATHENA_WORKGROUP` as in `infra/terraform` outputs.
 
-**Every run starts from an empty pipeline** (`infra/fresh_run.py`), because the simulated clock restarts at
-`START_DATE`: it cancels `DecisionAggregatorJob`, recreates the Kafka topics, truncates
-`decision_transactions`, `raw_transactions`, `dlq_records`, and resubmits the newest `decision-aggregator`
-jar. The account pool is kept.
+**Every run starts from an empty pipeline** (`infra/fresh_run.py`): it cancels `DecisionAggregatorJob`, recreates
+the Kafka topics and resubmits the `decision-aggregator` jar (uploaded to Flink when the node starts) with empty
+state. The Iceberg tables keep every run; runs are told apart by their simulated window. The account pool is kept.
 
 ```
 [rules] published 4 rules
+[run] simulated start 2026-11-13T00:00:00+07:00
 [tps] hourly curve 300-7000 — type a TPS or 'auto' + Enter (or write it to /tmp/tps_control)
-[sent] normal=  300  fraud=  2  total=302  total_fraud=2  sim=2025-12-31T17:23:59.120Z  queue=5
+[sent] normal=  300  fraud=  2  total=302  total_fraud=2  sim=2026-11-12T17:23:59.120Z  queue=5
 ```
 
 **Warmup**: before the run, the generator sends `WARMUP_TICKS` (10) ticks of normal traffic stamped just before
 `START_DATE` (20:00–24:00 the day before) with Kafka header `x-warmup: 1`. Flink decides them like any other
-transaction (JIT, connections, CEP state warm up) but drops the decisions before its ClickHouse sink, and the
-generator writes no ground truth for them — so they never show up in the dashboard, the ClickHouse-backed Grafana
-panels or the evaluation reports. Prometheus panels (Flink records/s, Kafka lag, CPU) do show the warmup load.
-`--warmup 0` skips it.
+transaction (JIT, connections, CEP state warm up) but drops the decisions before its Iceberg sinks, and the
+generator sends no `raw-transactions` copy of them — so they never show up in the dashboard, the Athena-backed
+Grafana panels or the evaluation reports. Prometheus panels (Flink records/s, Kafka lag, CPU) do show the warmup
+load. `--warmup 0` skips it.
 
 **Fix the throughput live** (benchmarks): type a number + Enter (`auto` goes back to the hourly curve), or `docker exec transaction-generator sh -c "echo 2000 > /tmp/tps_control"`
 (used by `real-time/benchmarks/load_test.py`). It applies after the ~5 ticks already buffered.
 
-**Evaluate** once Flink has processed the stream:
+**Evaluate** through Athena once Flink has committed the last rows (next checkpoint, ~60 s). At the end of a run the
+generator prints the simulated window to pass:
 
 ```bash
-python -m src.reports.latency
-python -m src.reports.fraud_eval
+python -m src.reports.latency    --start <sim start> --end <sim end>
+python -m src.reports.fraud_eval --start <sim start> --end <sim end>
 ```
 
-**Stop** with `Ctrl+C`: buffered ground-truth rows are flushed to ClickHouse, then pending Kafka messages.
+Both filter the run's simulated window and the matching `produced_at` hours (the partition column), so Athena only
+reads that run's partitions. Latency is mainly `decided_at − kafka_at` (both stamped on the stack-node);
+`produced_at − decided_at` uses the laptop's clock and includes the network path, and is shown second.
+
+**Stop** with `Ctrl+C`: pending Kafka messages are flushed.

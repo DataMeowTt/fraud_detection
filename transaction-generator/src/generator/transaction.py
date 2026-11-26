@@ -62,7 +62,7 @@ def build_tx(*, event_dt: datetime, amount: int, txn_type: str, channel: str, so
         "is_jailbroken":     is_jailbroken,
         **(location or home_location(source)),
         "behavior":          behavior or normal_behavior(),
-        # ground-truth labels: written to ClickHouse, never sent to Kafka
+        # ground-truth labels: only on the raw-transactions topic, never on "transactions"
         "is_fraud":          fraud_pattern is not None,
         "fraud_pattern":     fraud_pattern or "NONE",
     }

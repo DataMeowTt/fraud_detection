@@ -78,18 +78,23 @@ Nguyên tắc:
   > `load-accounts.sh` cài `pyarrow`, `boto3`, `redis` (ghim version) vào `python:3.12-slim` rồi chạy `load_accounts.py`; không cần ECR repo mới. Service `redis` + `redis-init` đã thêm vào compose AWS. Đã thử end-to-end bằng Docker với S3 giả lập (moto): nạp đủ 20.000 profile, đúng format hash cũ.
 
 ## 5. transaction-generator (chạy ở laptop)
-- [ ] **`KAFKA_BOOTSTRAP_SERVERS=<PUBLIC_IP>:9094`:** `up.sh stack` in ra IP này.
-- [ ] **`ground_truth_worker` ([main.py:74](../transaction-generator/src/main.py#L74)):** thay `insert_raw_transactions` (ClickHouse) bằng việc produce giao dịch kèm `is_fraud` và `fraud_pattern` lên topic `raw-transactions`.
-- [ ] **`fresh_run.py`:**
+- [x] **`KAFKA_BOOTSTRAP_SERVERS=<PUBLIC_IP>:9094`:** `up.sh stack` in ra IP này.
+  > Mặc định trong `settings.py` đổi thành `localhost:9094`; README và compose của generator hướng dẫn đặt `<PUBLIC_IP>:9094`.
+- [x] **`ground_truth_worker` ([main.py:74](../transaction-generator/src/main.py#L74)):** thay `insert_raw_transactions` (ClickHouse) bằng việc produce giao dịch kèm `is_fraud` và `fraud_pattern` lên topic `raw-transactions`.
+  > Bỏ hẳn thread ground truth: vòng gửi chính gửi mỗi giao dịch (không phải warmup) lên `transactions`, rồi gửi cùng payload (cùng `produced_at`) kèm `is_fraud`, `fraud_pattern` lên `raw-transactions`. Đã kiểm tra payload bằng producer giả.
+- [x] **`fresh_run.py`:**
   - `FLINK_URL=http://localhost:8081`, chạy qua `infra/scripts/tunnel.sh flink`.
   - **Bỏ `truncate_results`**, vì Iceberg giữ mọi lần chạy.
-- [ ] **Ngày bắt đầu mô phỏng:** mỗi lần chạy dùng một ngày khác, không chồng lên lần trước (trong `settings.py`).
-- [ ] **Dọn dẹp:** bỏ `clickhouse-connect`, `CLICKHOUSE_HOST` và `src/infra/clickhouse.py`.
-- [ ] **Báo cáo `latency.py`, `fraud_eval.py`:**
+- [x] **Ngày bắt đầu mô phỏng:** mỗi lần chạy dùng một ngày khác, không chồng lên lần trước (trong `settings.py`).
+  > Đồng hồ mô phỏng là hàm liên tục của thời gian thực (`SIM_EPOCH` 2026-01-01 tại `REAL_EPOCH` 2026-11-26, nhanh 1.440 lần, đúng tốc độ 1 tick/giây), lần chạy bắt đầu ở nửa đêm mô phỏng kế tiếp. Lần chạy sau luôn bắt đầu sau khi lần trước kết thúc, không cần lưu trạng thái hay gọi AWS. Đổi lại: ngày mô phỏng tăng khoảng 4 năm mỗi ngày thực (đến năm 9999 sau khoảng 5 năm thực).
+- [x] **Dọn dẹp:** bỏ `clickhouse-connect`, `CLICKHOUSE_HOST` và `src/infra/clickhouse.py`.
+- [x] **Báo cáo `latency.py`, `fraud_eval.py`:**
   - Chuyển sang Athena (`pyathena`, workgroup `fraud-detection`), cú pháp Trino.
   - Lọc theo khoảng thời gian mô phỏng của lần chạy.
   - Độ trễ chính tính bằng `decided_at − kafka_at`, vì `produced_at` lấy từ đồng hồ laptop và có cộng đường mạng.
+  > Tham số `--start/--end` (khung mô phỏng, `main` in ra cuối lần chạy). Lọc thêm `produced_at` theo ánh xạ ngược sim→thực (−1 h/+6 h) để Athena chỉ đọc các phân vùng giờ của lần chạy, ở cả hai bảng khi JOIN. Chưa chạy thật trên Athena (bảng còn trống); đã kiểm tra SQL sinh ra và tham số được đổi về UTC (pyathena bỏ offset của datetime).
 - [ ] **Model:** `aws s3 cp ml-training/data/model_detection.json s3://<bucket>/models/`.
+  > Chưa chạy: upload lên S3 là thay đổi trên AWS, chờ bạn duyệt. Lệnh: `AWS_PROFILE=fraud-detection aws s3 cp ml-training/data/model_detection.json s3://fraud-detection-178735647078/models/model_detection.json`.
 
 ## 6. dlq-tool (`real-time/services/dlq-tool`)
 - [ ] **Ghi bản ghi bị drop:** [clickhouse.py](../real-time/services/dlq-tool/src/clickhouse.py) đang ghi vào ClickHouse `dlq_records`, và đây là nơi duy nhất lưu lại các bản ghi bị drop. Thay bằng append qua pyiceberg vào `fraud.dlq_records`. Commit phải xong **trước** khi commit offset, giống logic hiện tại ở [main.py:126](../real-time/services/dlq-tool/src/main.py#L126).

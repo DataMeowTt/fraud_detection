@@ -1,27 +1,45 @@
-from src.infra.clickhouse import get_client
+"""Decision latency of one run, from Athena.
 
-LATENCY_MS = "dateDiff('millisecond', produced_at, decided_at)"
+Main figure: decided_at - kafka_at (broker append -> decision), both stamped on the stack-node. produced_at comes from
+the laptop's clock and adds the network path to Kafka, so produced_at -> decision is shown second.
+
+    python -m src.reports.latency --start <sim start> [--end <sim end>]
+"""
+from src.infra.athena import parse_window, query, window_parser
+
+KAFKA_MS = "date_diff('millisecond', kafka_at, decided_at)"
+E2E_MS = "date_diff('millisecond', produced_at, decided_at)"
+
+RUN = """
+    FROM decision_transactions
+    WHERE event_time BETWEEN %(sim_start)s AND %(sim_end)s
+      AND produced_at BETWEEN %(real_start)s AND %(real_end)s
+"""
 
 
-def print_summary(client) -> None:
-    avg, p50, p90, p95, p99, worst = client.query(f"""
-        SELECT avg({LATENCY_MS}), quantile(0.50)({LATENCY_MS}), quantile(0.90)({LATENCY_MS}),
-               quantile(0.95)({LATENCY_MS}), quantile(0.99)({LATENCY_MS}), max({LATENCY_MS})
-        FROM fraud_detection.decision_transactions
-    """).result_rows[0]
-    print(f"[latency] avg = {avg:.2f} ms")
-    for name, value in (("p50", p50), ("p90", p90), ("p95", p95), ("p99", p99), ("max", worst)):
-        print(f"[latency] {name} = {value:.0f} ms")
+def print_summary(window: dict) -> None:
+    for label, expr in (("kafka_at -> decided_at", KAFKA_MS), ("produced_at -> decided_at", E2E_MS)):
+        n, avg, pct, worst = query(f"""
+            SELECT count({expr}), avg({expr}), approx_percentile({expr}, ARRAY[0.5, 0.9, 0.95, 0.99]), max({expr})
+            {RUN}
+        """, window)[0]
+        print(f"\n[latency] {label}  ({n:,} decisions)")
+        if not n:
+            continue
+        print(f"[latency] avg = {avg:.2f} ms")
+        for name, value in zip(("p50", "p90", "p95", "p99"), pct):
+            print(f"[latency] {name} = {value:.0f} ms")
+        print(f"[latency] max = {worst:.0f} ms")
 
 
-def print_slowest(client, limit: int = 20) -> None:
-    rows = client.query(f"""
-        SELECT source_account_id, decision, produced_at, decided_at, {LATENCY_MS} AS latency_ms
-        FROM fraud_detection.decision_transactions
+def print_slowest(window: dict, limit: int = 20) -> None:
+    rows = query(f"""
+        SELECT source_account_id, decision, kafka_at, decided_at, {KAFKA_MS} AS latency_ms
+        {RUN} AND kafka_at IS NOT NULL
         ORDER BY latency_ms DESC
         LIMIT {limit}
-    """).result_rows
-    cols, widths = ["source_account_id", "decision", "produced_at", "decided_at", "latency_ms"], [17, 10, 26, 26, 10]
+    """, window)
+    cols, widths = ["source_account_id", "decision", "kafka_at", "decided_at", "latency_ms"], [17, 10, 32, 32, 10]
     header = " | ".join(f"{c:>{w}}" for c, w in zip(cols, widths))
     print(f"\n[slowest decisions]\n{header}\n{'-' * len(header)}")
     for row in rows:
@@ -29,9 +47,6 @@ def print_slowest(client, limit: int = 20) -> None:
 
 
 if __name__ == "__main__":
-    client = get_client()
-    try:
-        print_summary(client)
-        print_slowest(client)
-    finally:
-        client.close()
+    run = parse_window(window_parser(__doc__))
+    print_summary(run)
+    print_slowest(run)
