@@ -22,7 +22,6 @@ import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.io.Serializable;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -87,7 +86,7 @@ class IcebergSinkTest {
         assertEquals(3, r.getField("failed_pin_count"));
     }
 
-    static class DlqRows implements MapFunction<DlqRecord, RowData>, Serializable {
+    static class DlqRows implements MapFunction<DlqRecord, RowData> {
         @Override
         public RowData map(DlqRecord r) {
             return IcebergRows.dlq("transactions-dlq", r);
