@@ -8,6 +8,8 @@ mkdir -p logs && chown -R 50000:0 logs     # airflow user of the image
 [ -f .jwt-secret ] || openssl rand -hex 32 > .jwt-secret
 export AIRFLOW_JWT_SECRET="$(cat .jwt-secret)"
 
+# pull first: `up -d` alone keeps a cached :latest (matters when the node is kept alive and redeployed)
+docker compose --env-file /etc/fraud/instance.env pull --quiet --ignore-pull-failures
 docker compose --env-file /etc/fraud/instance.env up -d
 
 if systemctl is-active --quiet fraud-batch-run; then

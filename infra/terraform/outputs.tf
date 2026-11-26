@@ -46,6 +46,11 @@ output "local_role_arn" {
   value = aws_iam_role.local.arn
 }
 
+# GitHub repository variable AWS_ROLE_ARN (CD, .github/workflows/cd.yml)
+output "github_role_arn" {
+  value = aws_iam_role.github.arn
+}
+
 output "ssm_parameters" {
   value = [for p in aws_ssm_parameter.secret : p.name]
 }

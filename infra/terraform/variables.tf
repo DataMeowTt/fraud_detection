@@ -125,3 +125,10 @@ variable "batch_ttl_hours" {
   default     = 3
   description = "Safety TTL of the scheduled batch-node (it normally powers off when the DAG ends)"
 }
+
+# CI/CD (github.tf): the repository whose main branch may deploy
+variable "github_repo" {
+  type        = string
+  default     = "DataMeowTt/fraud_detection"
+  description = "owner/name of the GitHub repository allowed to assume the CI/CD role (main branch only)"
+}

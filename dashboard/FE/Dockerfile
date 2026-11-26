@@ -1,5 +1,6 @@
 # Static build served by nginx on 8080; /api is proxied to the dashboard-be service.
-FROM node:22-alpine AS build
+# static files: built on the build machine's own platform (no npm under arm64 emulation in CI)
+FROM --platform=$BUILDPLATFORM node:22-alpine AS build
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci

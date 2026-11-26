@@ -3,7 +3,8 @@
 # (or infra/scripts/build-images.sh)
 
 # ── Job jar ───────────────────────────────────────────────────────────────────────────────────
-FROM maven:3.9-eclipse-temurin-17 AS build
+# Built on the build machine's own platform (a jar runs anywhere): no Maven under arm64 emulation in CI
+FROM --platform=$BUILDPLATFORM maven:3.9-eclipse-temurin-17 AS build
 WORKDIR /src
 COPY flink-jobs/ ./
 RUN --mount=type=cache,target=/root/.m2 \

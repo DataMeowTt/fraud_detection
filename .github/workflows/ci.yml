@@ -1,0 +1,153 @@
+# CI: tests of the parts a change touches.
+#   - every pull request (shows ✅/❌ on the PR before merging)
+#   - called by cd.yml as its first step on main (a failure stops the build and the deploy)
+#   - by hand: Actions → ci → Run workflow
+# Outputs (for cd.yml): which images and deploy folders changed. No AWS access here.
+name: ci
+
+on:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      rebuild_all:
+        description: Report every image as changed (cd.yml manual run)
+        type: boolean
+        default: false
+    outputs:
+      images:
+        description: JSON list of images to build (fraud-flink, dlq-tool, dashboard-be, dashboard-fe, batch)
+        value: ${{ jobs.changes.outputs.images }}
+      deploys:
+        description: JSON list of deploy folders to upload (stack, batch)
+        value: ${{ jobs.changes.outputs.deploys }}
+
+permissions:
+  contents: read
+  pull-requests: read   # dorny/paths-filter lists a pull request's files through the API
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      images: ${{ steps.pick.outputs.images }}
+      deploys: ${{ steps.pick.outputs.deploys }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: images
+        if: github.event_name == 'push' || github.event_name == 'pull_request'
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            fraud-flink:
+              - 'real-time/flink-jobs/**'
+              - 'real-time/infra/flink/**'
+              - 'real-time/schemas/**'
+            dlq-tool:
+              - 'real-time/services/dlq-tool/**'
+            dashboard-be:
+              - 'dashboard/BE/**'
+              - 'transaction-generator/**'
+            dashboard-fe:
+              - 'dashboard/FE/**'
+            batch:
+              - 'batch/Dockerfile'
+              - 'batch/requirements.txt'
+              - 'batch/fraud_batch/**'
+              - 'batch/dbt/**'
+              - 'batch/dags/**'
+              - 'batch/tests/**'
+
+      - id: deploys
+        if: github.event_name == 'push' || github.event_name == 'pull_request'
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            stack:
+              - 'real-time/infra/aws/**'
+              - 'real-time/infra/grafana/**'
+              - 'real-time/infra/prometheus/**'
+              - 'real-time/infra/kafka/**'
+              - 'real-time/infra/redis/**'
+              - 'real-time/schemas/**'
+            batch:
+              - 'batch/deploy/**'
+
+      # push / pull_request: what changed. Manual runs: every test (ci) / every image or none (cd), both deploy folders.
+      - id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          WORKFLOW: ${{ github.workflow }}
+          REBUILD_ALL: ${{ inputs.rebuild_all }}
+          CHANGED_IMAGES: ${{ steps.images.outputs.changes }}
+          CHANGED_DEPLOYS: ${{ steps.deploys.outputs.changes }}
+        run: |
+          all='["fraud-flink","dlq-tool","dashboard-be","dashboard-fe","batch"]'
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            if [ "$WORKFLOW" = "ci" ] || [ "$REBUILD_ALL" = "true" ]; then images="$all"; else images='[]'; fi
+            deploys='["stack","batch"]'
+          else
+            images="${CHANGED_IMAGES:-[]}"
+            deploys="${CHANGED_DEPLOYS:-[]}"
+          fi
+          {
+            echo "images=$images"
+            echo "deploys=$deploys"
+          } >> "$GITHUB_OUTPUT"
+          echo "images: $images  deploys: $deploys"
+
+  test-flink:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.images), 'fraud-flink')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - working-directory: real-time/flink-jobs
+        run: mvn -B -q test
+
+  test-dlq-tool:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.images), 'dlq-tool')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - working-directory: real-time/services/dlq-tool
+        run: |
+          pip install -q -r requirements.txt pytest
+          pytest -q tests
+
+  test-batch:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.images), 'batch')
+    runs-on: ubuntu-latest
+    services:
+      trino:   # Athena engine v3 is Trino: dbt Gold models are tested against it (tests/test_gold_trino.py)
+        image: trinodb/trino:476
+        ports:
+          - 8090:8080
+    env:
+      ICEBERG_JAR: iceberg-spark-runtime-3.5_2.12-1.9.2.jar
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - working-directory: batch
+        run: |
+          pip install -q pyspark==3.5.6 setuptools pandas jinja2 boto3 pytest trino dbt-core==1.11.17 dbt-trino==1.11.0
+          curl -fsSLO "https://repo1.maven.org/maven2/org/apache/iceberg/iceberg-spark-runtime-3.5_2.12/1.9.2/$ICEBERG_JAR"
+          for _ in $(seq 60); do curl -fs localhost:8090/v1/info | grep -q '"starting":false' && break; sleep 5; done
+          SPARK_JARS="$PWD/$ICEBERG_JAR" TRINO_PORT=8090 pytest -q tests

@@ -58,3 +58,21 @@ Result in `/etc/fraud/DEPLOYED` or `/etc/fraud/DEPLOY_FAILED`, log in `/var/log/
 Instance roles reach S3 / Glue / ECR / SSM without keys. The laptop uploads `seed/` and `models/` by
 assuming `fraud-detection-local` (`terraform output local_role_arn`). Generated passwords:
 `aws ssm get-parameter --with-decryption --name /fraud-detection/<name>`.
+
+## CI/CD (GitHub Actions)
+
+- `.github/workflows/ci.yml`: tests of the parts a change touches (Flink `mvn test`, dlq-tool, batch with a Trino
+  service). Runs on every pull request (✅/❌ on the PR before merging) and by hand. No AWS access.
+- `.github/workflows/cd.yml`: on every push to `main`. Calls `ci.yml` first (a failure stops here), then builds only
+  the changed images (linux/arm64) and pushes them to ECR as `latest` + short commit SHA, then uploads the changed
+  deploy folders to `s3://<bucket>/deploy/stack/` and `deploy/batch/`.
+
+A running node is not touched: the next node started (`up.sh`, nightly batch schedule) pulls `latest` at boot
+(`start.sh` runs `docker compose pull` before `up -d`). To restart a running stack-node on the new release, or to
+rebuild every image, run `cd` by hand (Actions → cd → Run workflow, inputs `redeploy_stack` / `rebuild_all`).
+Rollback: re-tag an older SHA as `latest` in ECR, then redeploy.
+
+AWS access goes through OIDC (`terraform/github.tf`): role `fraud-detection-github`, assumable only from `main` of
+`var.github_repo`; it can push to the project's ECR repos, write `deploy/*` and run `fraud-deploy` over SSM on
+project nodes. Set the repository variable `AWS_ROLE_ARN` to `terraform output -raw github_role_arn`. Terraform
+itself is never run from CI.

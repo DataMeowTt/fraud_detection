@@ -1,0 +1,141 @@
+# CD for the AWS deployment (see infra/README.md, "CI/CD"). Runs only on main.
+#
+# Push to main: ci.yml (tests of what changed; a failure stops here), then build + push only the changed images to ECR
+# (linux/arm64, tags latest + short SHA), then upload the changed deploy folders to s3://<bucket>/deploy/{stack,batch}/.
+# Nodes are ephemeral: the next one started (up.sh, or the nightly batch schedule) pulls this release at boot.
+# A running node is NOT touched on push.
+#
+# Run by hand (Actions → cd → Run workflow, branch main):
+#   rebuild_all     build and push every image
+#   redeploy_stack  restart a running stack-node on the new release (interrupts a running Flink job / generator run)
+#
+# AWS access: OIDC role from infra/terraform/github.tf (assumable from main only), repository variable AWS_ROLE_ARN
+# (`terraform output -raw github_role_arn`). No access key is stored in GitHub.
+name: cd
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      rebuild_all:
+        description: Build and push every image (not only the changed ones)
+        type: boolean
+        default: false
+      redeploy_stack:
+        description: Restart a running stack-node on the new release (interrupts a running Flink job / generator run)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pull-requests: read   # granted to ci.yml
+  id-token: write       # OIDC token for aws-actions/configure-aws-credentials
+
+concurrency:
+  group: cd
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-southeast-1
+  PROJECT: fraud-detection
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    with:
+      rebuild_all: ${{ inputs.rebuild_all == true }}
+
+  build:
+    needs: ci
+    if: ${{ !cancelled() && !failure() && needs.ci.outputs.images != '[]' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.ci.outputs.images) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: src
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          case "$IMAGE" in
+            fraud-flink)  ctx="real-time";                file=real-time/infra/flink/Dockerfile ;;
+            dlq-tool)     ctx="real-time/services/dlq-tool"; file=$ctx/Dockerfile ;;
+            dashboard-be) ctx="dashboard/BE";             file=$ctx/Dockerfile
+                          echo "extra=generator=transaction-generator" >> "$GITHUB_OUTPUT" ;;
+            dashboard-fe) ctx="dashboard/FE";             file=$ctx/Dockerfile ;;
+            batch)        ctx="batch";                    file=$ctx/Dockerfile ;;
+            *) echo "unknown image $IMAGE"; exit 1 ;;
+          esac
+          {
+            echo "context=$ctx"
+            echo "file=$file"
+            echo "sha=${GITHUB_SHA::7}"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ steps.src.outputs.context }}
+          file: ${{ steps.src.outputs.file }}
+          build-contexts: ${{ steps.src.outputs.extra }}
+          platforms: linux/arm64
+          push: true
+          provenance: false   # no attestation manifests: they would count against ECR's keep-last-3 rule
+          tags: |
+            ${{ steps.ecr.outputs.registry }}/${{ env.PROJECT }}/${{ matrix.image }}:latest
+            ${{ steps.ecr.outputs.registry }}/${{ env.PROJECT }}/${{ matrix.image }}:${{ steps.src.outputs.sha }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,scope=${{ matrix.image }},mode=min
+
+  deploy:
+    needs: [ci, build]
+    if: ${{ !cancelled() && !failure() && needs.ci.outputs.deploys != '[]' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - id: bucket
+        run: echo "name=$PROJECT-$(aws sts get-caller-identity --query Account --output text)" >> "$GITHUB_OUTPUT"
+
+      # same as infra/scripts/deploy.sh (aws s3 sync follows the symlinks in real-time/infra/aws)
+      - if: contains(fromJSON(needs.ci.outputs.deploys), 'stack')
+        run: aws s3 sync real-time/infra/aws "s3://${{ steps.bucket.outputs.name }}/deploy/stack/" --delete --exclude ".DS_Store" --exclude "*/.DS_Store"
+      - if: contains(fromJSON(needs.ci.outputs.deploys), 'batch')
+        run: aws s3 sync batch/deploy "s3://${{ steps.bucket.outputs.name }}/deploy/batch/" --delete --exclude ".DS_Store" --exclude "*/.DS_Store"
+
+      - if: github.event_name == 'workflow_dispatch' && inputs.redeploy_stack
+        run: |
+          ID=$(aws ec2 describe-instances \
+            --filters "Name=tag:Project,Values=$PROJECT" "Name=tag:Role,Values=stack" "Name=instance-state-name,Values=running" \
+            --query 'Reservations[].Instances[].InstanceId' --output text)
+          if [ -z "$ID" ]; then echo "stack-node is not running: it gets this release at its next start"; exit 0; fi
+          CMD=$(aws ssm send-command --instance-ids "$ID" --document-name AWS-RunShellScript \
+            --parameters 'commands=["/usr/local/bin/fraud-deploy"]' --query 'Command.CommandId' --output text)
+          echo "fraud-deploy on $ID (command $CMD)"
+          for _ in $(seq 90); do   # up to 15 min: pulling the new images takes a while
+            sleep 10
+            STATUS=$(aws ssm get-command-invocation --command-id "$CMD" --instance-id "$ID" --query Status --output text 2>/dev/null || echo Pending)
+            case "$STATUS" in Pending|InProgress|Delayed) ;; *) break ;; esac
+          done
+          aws ssm get-command-invocation --command-id "$CMD" --instance-id "$ID" \
+            --query '[StandardOutputContent,StandardErrorContent]' --output text
+          [ "$STATUS" = "Success" ] || { echo "fraud-deploy ended with $STATUS"; exit 1; }

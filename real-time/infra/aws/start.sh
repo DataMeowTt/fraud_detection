@@ -11,4 +11,6 @@ aws ssm get-parameter --region "$AWS_REGION" --with-decryption --name /fraud-det
   --query Parameter.Value --output text > secrets/grafana-admin-password
 chmod 644 secrets/grafana-admin-password  # the dir stays root-only; Grafana (uid 472) reads the mounted file
 
+# pull first: `up -d` alone keeps a cached :latest, so a redeploy would not pick up images pushed by CI
+docker compose --env-file /etc/fraud/instance.env pull --quiet --ignore-pull-failures
 docker compose --env-file /etc/fraud/instance.env up -d
