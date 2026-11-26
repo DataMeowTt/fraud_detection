@@ -183,6 +183,72 @@ services:
       - jobmanager
     restart: on-failure
 
+  # Redis UI (the "feature-store" database is pre-registered): infra/scripts/tunnel.sh redisinsight
+  redisinsight:
+    image: redis/redisinsight:2.70.0
+    container_name: redisinsight
+    ports:
+      - "127.0.0.1:5540:5540"
+    environment:
+      RI_REDIS_HOST: redis
+      RI_REDIS_PORT: "6379"
+      RI_REDIS_ALIAS: feature-store
+    depends_on:
+      - redis
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    container_name: prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    restart: unless-stopped
+
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.8.0
+    container_name: kafka-exporter
+    command:
+      - --kafka.server=kafka:19092
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    container_name: cadvisor
+    privileged: true
+    devices:
+      - /dev/kmsg
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    restart: unless-stopped
+
+  # Dashboard: infra/scripts/tunnel.sh dashboard -> http://localhost:8080 (nginx serves the app, proxies /api)
+  dashboard-be:
+    image: ${ECR_REGISTRY}/fraud-detection/dashboard-be:${IMAGE_TAG:-latest}
+    container_name: dashboard-be
+    environment:
+      AWS_REGION: ${AWS_REGION}
+      GLUE_DATABASE: ${GLUE_DATABASE}
+      ATHENA_WORKGROUP: ${ATHENA_WORKGROUP}
+    restart: unless-stopped
+
+  dashboard-fe:
+    image: ${ECR_REGISTRY}/fraud-detection/dashboard-fe:${IMAGE_TAG:-latest}
+    container_name: dashboard-fe
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      - dashboard-be
+    restart: unless-stopped
+
   # Admin password: SSM /fraud-detection/grafana-admin-password, written to ./secrets by start.sh
   grafana:
     image: grafana/grafana:11.6.0
@@ -201,9 +267,12 @@ services:
       - ./grafana/provisioning/dashboards.yaml:/etc/grafana/provisioning/dashboards/dashboards.yaml:ro
       - ./grafana/provisioning/alerting:/etc/grafana/provisioning/alerting:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
     restart: unless-stopped
 
 volumes:
   kafka-data:
   redis-data:
   grafana-storage:
+  prometheus-data:

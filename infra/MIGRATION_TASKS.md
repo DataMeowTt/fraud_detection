@@ -148,10 +148,14 @@ Nguyên tắc:
   > **Chưa push** (chờ bạn duyệt): `AWS_PROFILE=fraud-detection infra/scripts/build-images.sh --push dashboard-be dashboard-fe`.
 
 ## 9. Docker compose cho AWS
-- [ ] Tạo compose riêng cho stack-node, chạy với `--env-file /etc/fraud/instance.env`. Image tự build lấy từ ECR.
-- [ ] **Giữ:** kafka, jobmanager, taskmanager, redis, redis-init, dlq-tool, prometheus, grafana, kafka-exporter, cadvisor, dashboard-be, dashboard-fe.
-- [ ] **Bỏ:** minio, minio-init, clickhouse. RedisInsight tuỳ bạn.
+- [x] Tạo compose riêng cho stack-node, chạy với `--env-file /etc/fraud/instance.env`. Image tự build lấy từ ECR.
+  > `real-time/infra/aws/docker-compose.yml`, image `${ECR_REGISTRY}/fraud-detection/<repo>:${IMAGE_TAG:-latest}`. Biến trong `instance.env` được truyền tường minh vào container cần dùng (`--env-file` chỉ dùng để thay biến trong file compose). UI chỉ mở trên `127.0.0.1` (qua `tunnel.sh`); chỉ Kafka `9094` mở ra ngoài.
+- [x] **Giữ:** kafka, jobmanager, taskmanager, redis, redis-init, dlq-tool, prometheus, grafana, kafka-exporter, cadvisor, dashboard-be, dashboard-fe.
+- [x] **Bỏ:** minio, minio-init, clickhouse. RedisInsight tuỳ bạn.
+  > Giữ RedisInsight (`tunnel.sh redisinsight` đã có sẵn). Bỏ job `clickhouse` khỏi `prometheus.yml`.
 - [ ] **Đưa compose và cấu hình lên máy:** gom vào một thư mục (ví dụ `real-time/infra/aws/`), gồm `docker-compose.yml` + các file cấu hình nó mount (prometheus, grafana, create-topics.sh…), và tuỳ chọn `start.sh` nếu cần thêm bước sau `compose up` (ví dụ upload jar Flink). Rồi chạy `infra/scripts/deploy.sh stack real-time/infra/aws`. Mỗi lần `up.sh stack`, máy tự tải thư mục này về `/opt/fraud` và khởi động. Sửa cấu hình khi máy đang chạy: `deploy.sh stack <dir> --apply`.
+  > Thư mục đã đủ: `docker-compose.yml`, `start.sh` (lấy mật khẩu Grafana từ SSM rồi `compose up`), và symlink tới `kafka/`, `redis/`, `prometheus/`, `grafana/`, `schemas/` (`aws s3 sync` đi theo symlink, không phải chép file). Đã chạy thử cả stack local bằng bản copy đã resolve symlink: mọi service lên, TaskManager 6 slot, jar được upload, Prometheus scrape được Flink/Kafka; `redis-init` chỉ lỗi vì laptop không có credentials.
+  > **Chưa chạy `deploy.sh`** (upload lên S3, chờ bạn duyệt): `AWS_PROFILE=fraud-detection infra/scripts/deploy.sh stack real-time/infra/aws`.
 
 ## 10. Chạy thử và benchmark
 - [ ] `infra/scripts/up.sh stack --hours 2` (Spot).

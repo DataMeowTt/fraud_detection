@@ -18,11 +18,6 @@ scrape_configs:
       - targets:
           - kafka-exporter:9308
 
-  - job_name: clickhouse
-    static_configs:
-      - targets:
-          - clickhouse:9363
-
   - job_name: cadvisor
     static_configs:
       - targets:
