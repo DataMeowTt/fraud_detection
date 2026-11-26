@@ -15,14 +15,20 @@ FLINK_JAR_PREFIX = "decision-aggregator"
 # same layout as infra/kafka/scripts/create-topics.sh
 TOPICS = {
     "transactions": 6,
+    "raw-transactions": 6,
     "rules-updates": 1,
     "transactions-dlq": 1,
     "rules-updates-dlq": 1,
+    "fraud-alerts": 1,
 }
-REPLICATION = 1  # no replicas: 3 brokers share one local Docker VM
+REPLICATION = 1  # no replicas: a single broker
 TOPIC_CONFIG = {"min.insync.replicas": "1"}
-# the broker stamps the append time: Flink stores it as kafka_at to split latency into generator->Kafka->decision
-EXTRA_TOPIC_CONFIG = {"transactions": {"message.timestamp.type": "LogAppendTime"}}
+SHORT_RETENTION_MS = "7200000"  # 2 h, or the high-volume topics fill the stack-node's 40 GB disk in a 24 h run
+EXTRA_TOPIC_CONFIG = {
+    # the broker stamps the append time: Flink stores it as kafka_at to split latency into generator->Kafka->decision
+    "transactions": {"message.timestamp.type": "LogAppendTime", "retention.ms": SHORT_RETENTION_MS},
+    "raw-transactions": {"retention.ms": SHORT_RETENTION_MS},
+}
 
 RESULT_TABLES = ["decision_transactions", "raw_transactions", "dlq_records", "enriched_transactions"]
 

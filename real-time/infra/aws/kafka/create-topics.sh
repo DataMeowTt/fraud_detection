@@ -1,0 +1,1 @@
+../../kafka/scripts/create-topics.sh

@@ -59,12 +59,15 @@ Nguyên tắc:
   > Trong `real-time/infra/aws/docker-compose.yml` (mục 9 bổ sung các service còn lại). Thêm `s3.endpoint.region: ${AWS_REGION}` (không phải endpoint, chỉ chỉ định region cho S3A). Bỏ `execution.checkpointing.mode`: job tự đặt theo `CHECKPOINT_MODE`.
 
 ## 3. Kafka
-- [ ] **Chạy 1 broker KRaft**, heap 2 GB.
-- [ ] **Hai listener:**
+- [x] **Chạy 1 broker KRaft**, heap 2 GB.
+  > `apache/kafka:4.1.0` trong `real-time/infra/aws/docker-compose.yml`, `CLUSTER_ID` cố định, dữ liệu ở volume `kafka-data`. Đã chạy thử local: broker healthy, `kafka-init` tạo đủ topic.
+- [x] **Hai listener:**
   - `INTERNAL`: cho các container trên máy.
   - `EXTERNAL` cổng `9094`: advertised là `${PUBLIC_IP}:9094` (đọc từ `/etc/fraud/instance.env`).
-- [ ] **`create-topics.sh` và `TOPICS` trong `fresh_run.py`:** thêm `raw-transactions`.
-- [ ] **Retention:** đặt `retention.ms=7200000` (2 giờ) cho `transactions` và `raw-transactions`, nếu không ổ 40 GB sẽ đầy trong lần chạy 24 giờ.
+  > `INTERNAL://kafka:19092`. Mọi container trên máy dùng `kafka:19092`.
+- [x] **`create-topics.sh` và `TOPICS` trong `fresh_run.py`:** thêm `raw-transactions`.
+  > Thêm luôn `fraud-alerts` (1 partition, cho `FraudAlertSink` ở mục 1). Broker đọc từ `KAFKA_BROKER` (compose AWS đặt `kafka:19092`). Thư mục AWS dùng symlink `aws/kafka/create-topics.sh` → `kafka/scripts/create-topics.sh` (`aws s3 sync` đi theo symlink).
+- [x] **Retention:** đặt `retention.ms=7200000` (2 giờ) cho `transactions` và `raw-transactions`, nếu không ổ 40 GB sẽ đầy trong lần chạy 24 giờ.
 
 ## 4. Account pool và Redis
 - [ ] **`pool.py`:** khi seed thì ghi `s3://<bucket>/seed/accounts.parquet` và ghi đè bảng `fraud.accounts` bằng pyiceberg (`.overwrite()`). Chạy bằng profile `fraud-detection`. Role `local` hiện không có quyền ghi Glue/warehouse; nếu muốn dùng role này thì báo để mở thêm quyền.
