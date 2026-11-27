@@ -3,6 +3,7 @@ API, so a run is launched from the dashboard instead of a terminal. One run at a
 generator through its GEN_* environment variables (transaction-generator/src/settings.py) and CLI flags, the live TPS
 through its stdin. Progress is read from its stdout. Restarting the API kills a running generator.
 """
+import json
 import os
 import re
 import signal
@@ -182,6 +183,8 @@ def start(params: RunParams):
         raise HTTPException(400, f"start_date must be on or after {earliest.isoformat()}: earlier dates overlap the "
                                  f"previous run's simulated time")
 
+    from routes import rule_editor  # imported here: rule_editor imports this module
+
     cmd = [GENERATOR_PYTHON, "-u", "-m", "src.main", "--warmup", str(params.warmup)]
     if params.fixed_tps:
         cmd += ["--tps", str(params.fixed_tps)]
@@ -194,6 +197,7 @@ def start(params: RunParams):
         "GEN_MAX_TPS": str(params.max_tps),
         "GEN_FRAUD_SCALE": str(params.fraud_scale),
         "GEN_SEED": str(params.seed),
+        "GEN_RULES": json.dumps(rule_editor.rules_for_run()),
     }
 
     with lock:

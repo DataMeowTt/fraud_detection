@@ -10,8 +10,8 @@ monitoring live in Grafana (`real-time/infra`, http://localhost:3000); this app 
 | Rule Effectiveness | Precision, false positives and legit money stopped per rule / CEP pattern |
 | Alert Queue | ALERT / BLOCK transactions with filters, investigation drawer, analyst review actions (kept in the browser) |
 | Account Risk | Senders flagged most often, money flowing to blacklisted (`BL_ACC_`) accounts |
-| Model Health | **Demo data** — the ML layer is disabled for now |
-| Transaction Generator | Start / stop a generator run (start date, min–max or fixed TPS, fraud × curve, days, warmup, seed), change TPS live, follow its log |
+| Model Health | ML-scored transactions against the ground truth: confusion matrix, ROC / PR-AUC, score distribution, quality and latency over time |
+| Transaction Generator | Start / stop a generator run (start date, min–max or fixed TPS, fraud × curve, days, warmup, seed), change TPS live, follow its log; **Fraud rules**: add / edit / disable / delete the Flink rule layer's rules (published to `rules-updates` at once, and by the next run). Number and boolean columns take one rule each, `amount` only `>` / `≥`; the set lives in the API process (a restart goes back to the generator's 4 defaults) |
 
 ```
 FE (nginx, :8080)  ──/api──►  BE (FastAPI, :8000)  ──SQL──►  Athena ──► Iceberg on S3 (Glue database fraud)
@@ -28,8 +28,9 @@ BE/
   cache.py              60s cache of each route's answer
   sim_window.py         simulated-time window + chart bucket size for a request
   sql.py                shared SQL fragments (detector label, window filter, buckets)
-  routes/               system (health, clock), overview, intelligence, rules, alerts, accounts,
-                        generator (runs transaction-generator as a child process; GENERATOR_DIR, GENERATOR_PYTHON)
+  routes/               system (health, clock), overview, intelligence, rules, alerts, accounts, model_health,
+                        generator (runs transaction-generator as a child process; GENERATOR_DIR, GENERATOR_PYTHON),
+                        rule_editor (rule set in memory, published to rules-updates; passed to runs as GEN_RULES)
 FE/src/
   main.jsx, App.jsx     login gate, layout and tab switching
   api/client.js         fetchJson + useApi (polling)

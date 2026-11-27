@@ -12,11 +12,13 @@ export async function fetchJson(path, params = {}) {
   return res.json();
 }
 
-export async function postJson(path, body = {}) {
+export const postJson = (path, body = {}) => sendJson('POST', path, body);
+
+export async function sendJson(method, path, body) {
   const res = await fetch(`/api${path}`, {
-    method: 'POST',
+    method,
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!res.ok) {
     const { detail } = await res.json().catch(() => ({}));

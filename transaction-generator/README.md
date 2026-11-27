@@ -155,7 +155,8 @@ Labels say who made the transaction (fraudster or owner), not what a detector ca
 
 ## Rules published at startup
 
-Sent to `rules-updates` before the first transaction (`RULES` in `settings.py`):
+Sent to `rules-updates` before the first transaction: the dashboard's rule set (its Fraud rules editor passes it as
+`GEN_RULES`), or by default `DEFAULT_RULES` in `settings.py`:
 
 | rule_id | field | operator | value / threshold | action |
 |---|---|---|---|---|

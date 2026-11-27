@@ -1,3 +1,4 @@
+import json
 import os
 from datetime import datetime, timedelta, timezone
 
@@ -248,8 +249,9 @@ CARD_MERCHANT_WEIGHTS = {
     "MERCHANT": {"JEWELRY": 0.35, "GAMBLING": 0.20, "SHOP": 0.45},
 }
 
-# Published to rules-updates at startup.
-RULES = [
+# Published to rules-updates at startup. GEN_RULES (a JSON list, set by the dashboard from its rule editor) replaces
+# them; the dashboard starts from these defaults.
+DEFAULT_RULES = [
     {"rule_id": "HIGH_AMOUNT_SINGLE", "field": "amount", "operator": "GT",
      "threshold": HIGH_AMOUNT_THRESHOLD, "action": "BLOCK", "enabled": True},
     {"rule_id": "JAILBROKEN_DEVICE", "field": "is_jailbroken", "operator": "EQ",
@@ -259,3 +261,4 @@ RULES = [
     {"rule_id": "NEW_DEVICE", "field": "is_new_device", "operator": "EQ",
      "value": "true", "action": "ALERT", "enabled": True},
 ]
+RULES = json.loads(os.environ["GEN_RULES"]) if os.getenv("GEN_RULES") else DEFAULT_RULES
