@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import Header from './components/Header';
 import Sidebar, { TABS } from './components/Sidebar';
 import AuditLogModal from './components/AuditLogModal';
@@ -41,7 +41,19 @@ export default function App() {
   const [auditLogs, setAuditLogs] = useState([SESSION_START]);
   const [showAuditModal, setShowAuditModal] = useState(false);
   const [reviews, handleReview] = useReviews();
-  const refreshMs = autoRefresh ? 60000 : 0;  // the API caches each answer for 60s (Athena)
+  // A benchmark puts ~35M tx a simulated day in the tables: every refresh scans far more (Athena bills per byte),
+  // so the dashboard refreshes every 5 minutes while one runs, and starts on the 6h window.
+  const { data: generator } = useApi('/generator/status', {}, 30000);
+  const benchmark = !!generator?.run?.active && generator.run.speed === 'benchmark_6h';
+  const benchmarkSeen = useRef(false);
+  useEffect(() => {
+    if (benchmark && !benchmarkSeen.current) {
+      benchmarkSeen.current = true;
+      setWindowMinutes((m) => Math.min(m, 360));
+    }
+  }, [benchmark]);
+  const refreshMinutes = benchmark ? 5 : 1;
+  const refreshMs = autoRefresh ? refreshMinutes * 60000 : 0;  // the API caches each answer for 60s (Athena)
 
   const { data: simClock } = useApi('/clock', {}, refreshMs);
 
@@ -78,9 +90,16 @@ export default function App() {
           updatedAt={updatedAt}
           simClock={simClock}
           showControls={activeTab !== 'generator'}
+          refreshMinutes={refreshMinutes}
         />
 
         <main className="flex-1 max-w-[1600px] w-full mx-auto p-4 space-y-4">
+          {benchmark && activeTab !== 'generator' && (
+            <div className="rounded-md bg-figma-blockCream px-3 py-2 text-caption normal-case">
+              Benchmark 6h running: the tables grow by ~35M transactions a simulated day, so the charts refresh every
+              5 minutes (Athena bills each query by the data it scans). Prefer the 6h window.
+            </div>
+          )}
           {activeTab === 'overview' && <OverviewView {...viewProps} />}
           {activeTab === 'intel' && <IntelligenceView {...viewProps} />}
           {activeTab === 'rules' && <RulesView {...viewProps} />}

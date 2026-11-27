@@ -3,6 +3,7 @@ API, so a run is launched from the dashboard instead of a terminal. One run at a
 generator through its GEN_* environment variables (transaction-generator/src/settings.py) and CLI flags, the live TPS
 through its stdin. Progress is read from its stdout. Restarting the API kills a running generator.
 """
+import functools
 import json
 import os
 import re
@@ -10,7 +11,9 @@ import signal
 import subprocess
 import sys
 import threading
+import urllib.request
 from collections import deque
+from typing import Literal
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
@@ -35,7 +38,8 @@ from src.generator import bad_messages  # noqa: E402  DLQ demo cases
 STOP_TIMEOUT_S = 30  # SIGINT lets the generator flush Kafka; killed if it is still alive after this
 LOG_LINES = 200
 
-SENT = re.compile(r"\[sent\] normal=\s*(\d+)\s+fraud=\s*(\d+)\s+total=([\d,]+)\s+total_fraud=([\d,]+)\s+sim=(\S+)")
+SENT = re.compile(r"\[sent\] normal=\s*(\d+)\s+fraud=\s*(\d+)\s+total=([\d,]+)\s+total_fraud=([\d,]+)\s+sim=(\S+)"
+                  r"(?:.*?gen=(\d+)ms\s+send=(\d+)ms)?")
 BAD_SENT = re.compile(r"\[bad\] sent (\w+) (tx_[0-9a-f]{32})")
 TX_ID = r"tx_[0-9a-f]{32}"
 DLQ_MARGIN = timedelta(minutes=5)  # failed_at / produced_at of an injected message are after the run started
@@ -43,13 +47,24 @@ DLQ_MARGIN = timedelta(minutes=5)  # failed_at / produced_at of an injected mess
 router = APIRouter(prefix="/api/generator")
 
 
+# Speed of the simulated clock (GEN_TICKS_PER_DAY) and the pool size that goes with it, plus the form's presets.
+# Benchmark 6h: 1 simulated day = 6 real hours; 3M accounts keep ~11 tx per account per simulated day, as in the demo.
+SPEEDS = {
+    "demo": {"label": "Demo", "ticks_per_day": 60, "active_accounts": 20_000,
+             "min_tps": gen.MIN_THROUGHPUT, "max_tps": gen.MAX_THROUGHPUT, "warmup": 10, "days": None},
+    "benchmark_6h": {"label": "Benchmark 6h", "ticks_per_day": 21_600, "active_accounts": 3_000_000,
+                     "min_tps": 120, "max_tps": 3_000, "warmup": 120, "days": 1},
+}
+
+
 class RunParams(BaseModel):
+    speed: Literal["demo", "benchmark_6h"] = "demo"
     start_date: date | None = Field(None, description="Simulated start (local midnight); default: earliest free date")
     min_tps: int = Field(gen.MIN_THROUGHPUT, ge=1, le=20_000)
     max_tps: int = Field(gen.MAX_THROUGHPUT, ge=1, le=20_000)
     fixed_tps: int | None = Field(None, ge=1, le=20_000, description="Fixed normal tx per tick instead of the curve")
     fraud_scale: float = Field(1.0, ge=0, le=20, description="Multiplier of the hourly fraud ratio curve")
-    days: float | None = Field(None, gt=0, le=30, description="Simulated days to run (60 ticks each); none = until stopped")
+    days: float | None = Field(None, gt=0, le=30, description="Simulated days to run; none = until stopped")
     warmup: int = Field(gen.WARMUP_TICKS, ge=0, le=600)
     seed: int = gen.SEED
 
@@ -74,6 +89,11 @@ class Run:
         self.log = deque(maxlen=LOG_LINES)
         self.bad = []          # injected malformed messages the generator sent: {case, tx_id, sent_at}
         self.bad_queued = 0    # injected, not sent yet (the generator sends them with its next recorded tick)
+        speed = SPEEDS[params.speed]
+        self.ticks_per_day = speed["ticks_per_day"]
+        self.total_ticks = max(1, round(params.days * self.ticks_per_day)) if params.days else None
+        self.gen_ms = self.send_ms = None   # last tick: building it / producing it to Kafka
+        self.overruns = 0                   # ticks that took more than their 1s budget
 
     @property
     def active(self) -> bool:
@@ -94,6 +114,10 @@ class Run:
             self.total, self.total_fraud = int(m[3].replace(",", "")), int(m[4].replace(",", ""))
             if m[5] != "-":
                 self.sim_time = datetime.fromisoformat(m[5].replace("Z", "+00:00"))
+            if m[6] is not None:
+                self.gen_ms, self.send_ms = int(m[6]), int(m[7])
+        elif line.startswith("[WARN] tick overran"):
+            self.overruns += 1
         elif m := BAD_SENT.match(line):
             self.bad.append({"case": m[1], "tx_id": m[2], "sent_at": jsonable(datetime.now(timezone.utc))})
             self.bad_queued = max(0, self.bad_queued - 1)
@@ -123,6 +147,12 @@ class Run:
             "log": list(self.log),
             "bad_sent": len(self.bad),
             "bad_queued": self.bad_queued,
+            "speed": self.params.speed,
+            "ticks_per_day": self.ticks_per_day,
+            "total_ticks": self.total_ticks,
+            "gen_ms": self.gen_ms,
+            "send_ms": self.send_ms,
+            "overruns": self.overruns,
         }
 
 
@@ -183,7 +213,28 @@ def status():
             "fraud_ratio_by_hour": gen.FRAUD_RATIO_BY_HOUR,
             "bad_cases": bad_messages.CASES,
         },
+        "speeds": SPEEDS,
+        "node_ends_at": node_ends_at(),
     }
+
+
+# When the stack-node terminates itself (its TTLHours tag, counted from boot: see infra/terraform/user_data.sh.tftpl),
+# so the form can warn before a benchmark that would outlive it. None off EC2.
+@functools.cache
+def node_ends_at() -> str | None:
+    imds = "http://169.254.169.254/latest"
+    try:
+        token_req = urllib.request.Request(f"{imds}/api/token", method="PUT",
+                                           headers={"X-aws-ec2-metadata-token-ttl-seconds": "60"})
+        token = urllib.request.urlopen(token_req, timeout=0.5).read().decode()
+        ttl_req = urllib.request.Request(f"{imds}/meta-data/tags/instance/TTLHours",
+                                         headers={"X-aws-ec2-metadata-token": token})
+        ttl_hours = float(urllib.request.urlopen(ttl_req, timeout=0.5).read().decode())
+        with open("/proc/uptime") as f:
+            booted = datetime.now(timezone.utc) - timedelta(seconds=float(f.read().split()[0]))
+    except (OSError, ValueError):
+        return None
+    return jsonable(booted + timedelta(hours=ttl_hours))
 
 
 @router.post("/start")
@@ -199,13 +250,16 @@ def start(params: RunParams):
 
     from routes import rule_editor  # imported here: rule_editor imports this module
 
+    speed = SPEEDS[params.speed]
     cmd = [GENERATOR_PYTHON, "-u", "-m", "src.main", "--warmup", str(params.warmup)]
     if params.fixed_tps:
         cmd += ["--tps", str(params.fixed_tps)]
     if params.days:
-        cmd += ["--ticks", str(max(1, round(params.days * gen.TICKS_PER_DAY)))]
+        cmd += ["--ticks", str(max(1, round(params.days * speed["ticks_per_day"])))]
     env = {
         **os.environ,
+        "GEN_TICKS_PER_DAY": str(speed["ticks_per_day"]),
+        "GEN_ACTIVE_ACCOUNTS": str(speed["active_accounts"]),
         "GEN_START_DATE": start_date.isoformat(),
         "GEN_MIN_TPS": str(params.min_tps),
         "GEN_MAX_TPS": str(params.max_tps),

@@ -125,6 +125,21 @@ jobs:
           pip install -q -r requirements.txt pytest
           pytest -q tests
 
+  # the generator runs inside the dashboard-be image: its tests gate that image
+  test-generator:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.images), 'dashboard-be')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - working-directory: transaction-generator
+        run: |
+          pip install -q pytest
+          pytest -q tests
+
   test-batch:
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.images), 'batch')

@@ -37,35 +37,41 @@ def main() -> None:
         print(f"[Redis Init] s3://{bucket}/{KEY} not found: seed the pool (transaction-generator:")
         print("             python -m src.generator.pool), then: docker compose run --rm redis-init")
         return
-    accounts = pq.read_table(io.BytesIO(body), columns=[
-        "account_id", "persona", "familiar_account", "avg_amount_24h", "avg_amount_7d", "avg_amount_30d",
-    ]).to_pylist()
+    seed = pq.ParquetFile(io.BytesIO(body))
+    expected = seed.metadata.num_rows
 
     print("[Redis Init] Deleting old account:* keys...")
-    old = list(r.scan_iter("account:*", count=BATCH))
-    for i in range(0, len(old), BATCH):
-        r.delete(*old[i:i + BATCH])
+    old = []
+    for key in r.scan_iter("account:*", count=BATCH):
+        old.append(key)
+        if len(old) == BATCH:
+            r.delete(*old)
+            old = []
+    if old:
+        r.delete(*old)
 
-    print(f"[Redis Init] Loading {len(accounts):,} accounts...")
-    pipe = r.pipeline(transaction=False)
-    for i, a in enumerate(accounts, 1):
-        pipe.hset(f"account:{a['account_id']}", mapping={
-            "persona": a["persona"],
-            "familiar_account": ",".join(a["familiar_account"] or []),
-            "avg_amount_24h": a["avg_amount_24h"],
-            "avg_amount_7d": a["avg_amount_7d"],
-            "avg_amount_30d": a["avg_amount_30d"],
-        })
-        if i % BATCH == 0:
-            pipe.execute()
-    pipe.execute()
+    # the seed has 3M accounts (benchmark pool): read and send it a batch at a time
+    print(f"[Redis Init] Loading {expected:,} accounts...")
+    started = time.monotonic()
+    columns = ["account_id", "persona", "familiar_account", "avg_amount_24h", "avg_amount_7d", "avg_amount_30d"]
+    for batch in seed.iter_batches(batch_size=BATCH * 10, columns=columns):
+        pipe = r.pipeline(transaction=False)
+        for a in batch.to_pylist():
+            pipe.hset(f"account:{a['account_id']}", mapping={
+                "persona": a["persona"],
+                "familiar_account": ",".join(a["familiar_account"] or []),
+                "avg_amount_24h": a["avg_amount_24h"],
+                "avg_amount_7d": a["avg_amount_7d"],
+                "avg_amount_30d": a["avg_amount_30d"],
+            })
+        pipe.execute()
 
-    loaded = sum(1 for _ in r.scan_iter("account:*", count=BATCH))
+    loaded = sum(1 for _ in r.scan_iter("account:*", count=BATCH * 10))
     r.hset("accounts:meta", mapping={
         "loaded_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "count": loaded})
-    print(f"[Redis Init] Done: {loaded:,} account profiles in Redis")
-    if loaded != len(accounts):
-        sys.exit(f"[Redis Init] expected {len(accounts)}")
+    print(f"[Redis Init] Done: {loaded:,} account profiles in Redis in {time.monotonic() - started:.0f}s")
+    if loaded != expected:
+        sys.exit(f"[Redis Init] expected {expected}")
 
 
 if __name__ == "__main__":

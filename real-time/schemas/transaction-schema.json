@@ -51,7 +51,7 @@
       "type": "object",
       "required": ["source_account_id", "card_type"],
       "properties": {
-        "source_account_id": { "type": "string", "pattern": "^ACC_[0-9]{5}$" },
+        "source_account_id": { "type": "string", "pattern": "^ACC_[0-9]{5,7}$" },
         "card_type": { "type": "string", "enum": ["Debit", "Credit"] }
       },
       "additionalProperties": false
@@ -64,8 +64,8 @@
       "type": "object",
       "required": ["target_account_id", "merchant_id", "mcc"],
       "properties": {
-        "target_account_id": { "type": "string", "pattern": "^(BL_)?ACC_[0-9]{5}$" },
-        "merchant_id": { "type": ["string", "null"], "pattern": "^MER_[0-9]{5}$", "description": "Only for P2M" },
+        "target_account_id": { "type": "string", "pattern": "^(BL_)?ACC_[0-9]{5,7}$" },
+        "merchant_id": { "type": ["string", "null"], "pattern": "^MER_[0-9]{5,7}$", "description": "Only for P2M" },
         "mcc": { "type": ["string", "null"], "pattern": "^[0-9]{4}$", "description": "Only for P2M; 7995 = gambling/betting" }
       },
       "additionalProperties": false

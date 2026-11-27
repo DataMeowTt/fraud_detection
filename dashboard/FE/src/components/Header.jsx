@@ -9,7 +9,7 @@ const WINDOWS = [
   { label: '7d', minutes: 10080 },
 ];
 
-export default function Header({ title, subtitle, windowMinutes, setWindowMinutes, autoRefresh, setAutoRefresh, updatedAt, simClock, showControls }) {
+export default function Header({ title, subtitle, windowMinutes, setWindowMinutes, autoRefresh, setAutoRefresh, updatedAt, simClock, showControls, refreshMinutes = 1 }) {
   return (
     <header className="bg-figma-canvas border-b border-figma-hairline px-5 py-3 sticky top-0 z-40 text-figma-ink flex items-center justify-between gap-4">
       <div className="min-w-0">
@@ -45,13 +45,13 @@ export default function Header({ title, subtitle, windowMinutes, setWindowMinute
 
           <button
             onClick={() => setAutoRefresh(!autoRefresh)}
-            title={autoRefresh ? 'Pause auto-refresh' : 'Resume auto-refresh (1 min)'}
+            title={autoRefresh ? 'Pause auto-refresh' : `Resume auto-refresh (${refreshMinutes} min)`}
             className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-pill font-medium border transition-colors ${
               autoRefresh ? 'bg-figma-blockMint border-figma-blockMint text-figma-success' : 'bg-figma-canvas border-figma-hairline'
             }`}
           >
             {autoRefresh ? <RefreshCw className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
-            <span className="text-caption">{autoRefresh ? 'LIVE · 1m' : 'PAUSED'}</span>
+            <span className="text-caption">{autoRefresh ? `LIVE · ${refreshMinutes}m` : 'PAUSED'}</span>
           </button>
 
           <span className="text-caption font-mono w-24 text-right">

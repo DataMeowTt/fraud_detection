@@ -93,10 +93,12 @@ Iceberg table `fraud.accounts`:
   The simulated clock is a continuous function of real time (`SIM_EPOCH` at `REAL_EPOCH`, then 1,440× faster) and a
   run starts at the next local midnight of that clock (`START_DATE` in `settings.py`): a later run always starts
   after an earlier one ended. The price: dates move ~4 simulated years per real day.
-- **Time of day**: 1 tick = 1 real second = 24 simulated minutes, so one simulated day = 60 ticks
-  (`TICKS_PER_DAY`). Normal tx per tick = `MIN_THROUGHPUT` (300) + (`MAX_THROUGHPUT` (7,000) − 300) ×
-  `HOUR_LOAD[local hour]`: lunch 11–13h hits the max, 2–4h sits at the min. Fraud is added on top and not
-  counted, so a tick always sends a bit more than its throughput.
+- **Time of day**: 1 tick = 1 real second = 1 / `TICKS_PER_DAY` of a simulated day: 24 simulated minutes at demo
+  speed (60 ticks a day), 4 simulated seconds in the 6h benchmark (21,600 ticks a day, `GEN_TICKS_PER_DAY`).
+  Normal tx per tick ~ Poisson(`MIN_THROUGHPUT` (300) + (`MAX_THROUGHPUT` (7,000) − 300) × load), where load is
+  `HOUR_LOAD` blended linearly from one hour's value to the next (no step at the hour boundaries): lunch 11–13h
+  peaks, 2–4h sits at the min. The Poisson noise has its own seeded generator; a fixed TPS (`--tps`, Set TPS)
+  skips both. Fraud is added on top and not counted, so a tick always sends a bit more than its throughput.
 - **txn_type**: mix per persona, TRANSFER always the most common and BILL_PAY the least
   (e.g. retirees withdraw more, students top up more).
 - **channel / counterparty** follow the txn_type (WITHDRAWAL → ATM, PAYMENT → POS/QR/MOBILE + P2M, …).
@@ -170,7 +172,10 @@ Sent to `rules-updates` before the first transaction: the dashboard's rule set (
 The generator runs on the AWS stack-node, inside the `dashboard-be` image (`/app/generator`); there is no local run.
 
 Seed the account pool once, from the laptop (writes `s3://<bucket>/seed/accounts.parquet` + `fraud.accounts`), then
-load it into Redis on the node:
+load it into Redis on the node. The seed holds 3M accounts (`ACC_00000` .. `ACC_2999999`, in id order, ~115 MB,
+~25 s to build; Redis ~1.1 GB, ~30 s to load); a run uses the first `GEN_ACTIVE_ACCOUNTS` of them. Familiar accounts
+are drawn inside blocks of 20,000, so the demo's first 20,000 accounts are a closed pool. ML fraud receivers (mules,
+fraud merchants) are numbered above the pool (`ACC_3000000..`).
 
 ```bash
 pip install -r requirements.txt
@@ -180,14 +185,37 @@ AWS_PROFILE=fraud-detection python -m src.generator.pool
 
 **From the dashboard** (`infra/scripts/tunnel.sh dashboard`, tab Transaction Generator): `dashboard-be` runs
 `python -m src.main` as a child process and passes the run parameters as environment variables, read by
-`settings.py`. By hand on the node: `docker exec -it -w /app/generator dashboard-be python -m src.main --ticks 60`.
+`settings.py`. By hand on the node: `docker exec -it -w /app/generator dashboard-be python -m src.main --days 1`.
+Tests: `pip install pytest && pytest -q tests` (clock speeds, load interpolation, Poisson noise, pool ids).
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `GEN_START_DATE` | next simulated midnight | `YYYY-MM-DD`, the run starts at that local midnight |
+| `GEN_TICKS_PER_DAY` | 60 | speed: 60 = demo (1 simulated day per real minute), 21600 = benchmark 6h (1 day per 6 real hours). Must divide 86,400 |
+| `GEN_START_DATE` | next simulated midnight | `YYYY-MM-DD`, the run starts at that local midnight. **Required** at a speed other than 60 |
+| `GEN_ACTIVE_ACCOUNTS` | 20000 | accounts of the seed the run uses (a multiple of 20,000, or all of it) |
+| `GEN_NUM_ACCOUNTS` | 3000000 | size of the seed (`python -m src.generator.pool`) |
 | `GEN_MIN_TPS` / `GEN_MAX_TPS` | 300 / 7000 | the hourly throughput curve's low / peak |
 | `GEN_FRAUD_SCALE` | 1.0 | multiplies `FRAUD_RATIO_BY_HOUR` (night / day shape kept) |
 | `GEN_SEED` | 42 | random seed |
+
+Options: `--days N` (N simulated days = N × `GEN_TICKS_PER_DAY` ticks) or `--ticks N`, `--tps N` (fixed), `--warmup N`
+(real seconds before the run, not recorded: 10 at demo speed, 120 at another).
+
+**Benchmark 6h** (1 simulated day in 6 real hours, ~34.8M tx and ~194K fraud on the 3M pool, peak 3,000 tps):
+from the dashboard pick *Benchmark 6h* (it fills these presets in), or by hand on the node:
+
+```bash
+infra/scripts/up.sh stack --hours 8 --on-demand        # from the laptop: the run + warmup + margin
+docker exec -it -w /app/generator \
+  -e GEN_TICKS_PER_DAY=21600 -e GEN_START_DATE=2031-06-01 -e GEN_ACTIVE_ACCOUNTS=3000000 \
+  -e GEN_MIN_TPS=120 -e GEN_MAX_TPS=3000 \
+  dashboard-be python -m src.main --days 1 --warmup 120
+```
+
+Each `[sent]` line shows `gen=` (ms to build the tick, in the generator thread) and `send=` (ms to produce it to
+Kafka); a `[WARN] tick overran` means the generator could not keep 1 tick per second. Measured on a laptop, 3M
+accounts, fixed 4,000 tps for 5 minutes: no overrun, gen ~230 ms and send ~260 ms per tick (p99 ~780 ms). The pool is
+moved out of Python's cyclic GC once loaded (`gc.freeze()`): its full passes over 3M accounts stalled ticks by ~5 s.
 
 A custom start date drops the "a later run always starts later" guarantee of the simulated clock: the dashboard
 rejects dates before the end of the previous run + 6h (read from the Iceberg metadata). Set `GEN_START_DATE` by hand

@@ -1,4 +1,6 @@
 import argparse
+import gc
+import itertools
 import queue
 import random
 import sys
@@ -15,8 +17,8 @@ from src.infra.kafka import (
 )
 from src.infra.lake import read_accounts
 from src.settings import (
-    KAFKA_BOOTSTRAP_SERVERS, MAX_THROUGHPUT, MIN_THROUGHPUT, QUEUE_BUFFER_TICKS, RULES, SEED, START_DATE,
-    TPS_CONTROL_PATH, WARMUP_TICKS,
+    ACTIVE_ACCOUNTS, KAFKA_BOOTSTRAP_SERVERS, MAX_THROUGHPUT, MIN_THROUGHPUT, QUEUE_BUFFER_TICKS, RULES, SEED,
+    START_DATE, TICKS_PER_DAY, TPS_CONTROL_PATH, WARMUP_TICKS,
 )
 
 
@@ -78,33 +80,49 @@ def file_tps_worker(tps_ref: list, stop: threading.Event) -> None:
         time.sleep(1)
 
 
-# Queues (is_warmup, batch); the first `warmup` ticks come before START_DATE and are not part of the run.
+# Queues (is_warmup, batch, ms spent generating it); the first `warmup` ticks come before START_DATE and are not part
+# of the run.
 def generator_worker(tps_ref: list, pool: Pool, warmup: int, out: queue.Queue, stop: threading.Event) -> None:
-    for i, batch in enumerate(generate(tps_ref, pool, first_tick=-warmup)):
+    batches = generate(tps_ref, pool, first_tick=-warmup)
+    for i in itertools.count():
+        started = time.perf_counter()
+        batch = next(batches)
+        gen_ms = (time.perf_counter() - started) * 1000
         if stop.is_set():
             return
-        out.put((i < warmup, batch))
+        out.put((i < warmup, batch, gen_ms))
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--tps", type=int, help="fixed normal tx per tick (default: hourly throughput curve)")
-    parser.add_argument("--ticks", type=int, help="stop after this many ticks (60 ticks = 1 simulated day)")
+    stop_at = parser.add_mutually_exclusive_group()
+    stop_at.add_argument("--days", type=float,
+                         help=f"stop after this many simulated days ({TICKS_PER_DAY:,} ticks a day at this speed)")
+    stop_at.add_argument("--ticks", type=int, help="stop after this many ticks")
     parser.add_argument("--warmup", type=int, default=WARMUP_TICKS,
                         help=f"warmup ticks before the run, not written to the tables (default {WARMUP_TICKS}, 0 = none)")
     args = parser.parse_args()
+    if args.days:
+        args.ticks = max(1, round(args.days * TICKS_PER_DAY))
 
     random.seed(SEED)
     tps_ref = [args.tps]
 
-    accounts = read_accounts()
-    if not accounts:
-        sys.exit("[pool] seed/accounts.parquet not found — run `python -m src.generator.pool` first")
+    accounts = read_accounts(ACTIVE_ACCOUNTS)
+    if len(accounts) < ACTIVE_ACCOUNTS:
+        sys.exit(f"[pool] seed/accounts.parquet has {len(accounts):,} accounts, {ACTIVE_ACCOUNTS:,} needed — "
+                 f"run `python -m src.generator.pool` first")
     pool = Pool(accounts)
+    # the pool lives as long as the run: keep its millions of objects out of the cyclic GC, whose full passes over
+    # them stalled a tick by up to ~5s with 3M accounts (measured: avg 210 -> 90 ms per 3,000-tx tick)
+    gc.collect()
+    gc.freeze()
     print(f"[pool] loaded {len(accounts):,} accounts")
 
     start_fresh_run()
-    print(f"[run] simulated start {START_DATE.isoformat()}")
+    print(f"[run] simulated start {START_DATE.isoformat()}, 1 tick = {86_400 // TICKS_PER_DAY:,} simulated seconds "
+          f"({TICKS_PER_DAY:,} ticks a day)" + (f", {args.ticks:,} ticks" if args.ticks else ""))
 
     producer = create_producer(KAFKA_BOOTSTRAP_SERVERS)
     for rule in RULES:
@@ -133,9 +151,10 @@ def main():
         while args.ticks is None or sent_ticks < args.ticks:
             deadline = time.monotonic() + 1.0
             try:
-                warmup, batch = ticks.get(timeout=1.0)
+                warmup, batch, gen_ms = ticks.get(timeout=1.0)
             except queue.Empty:
-                warmup, batch = False, []
+                warmup, batch, gen_ms = False, [], 0.0
+            send_started = time.perf_counter()
             if batch and not warmup and real_start is None:
                 real_start = datetime.now(timezone.utc)
             payload = None
@@ -150,6 +169,7 @@ def main():
                 tx_id, data = bad_messages.build(case, payload)
                 send_bad_transaction(producer, payload["source_account"]["source_account_id"], data)
                 print(f"[bad] sent {case} {tx_id} ({bad_messages.CASES[case]})")
+            send_ms = (time.perf_counter() - send_started) * 1000
             if warmup:
                 print(f"[warmup] sent={len(batch):>5}  sim={batch[-1]['event_timestamp']}  (not recorded)")
             else:
@@ -160,8 +180,10 @@ def main():
                 total += len(batch)
                 total_fraud += n_fraud
                 sim_time = batch[-1]["event_timestamp"] if batch else "-"
+                # gen = building this tick (generator thread, ahead of time), send = producing it to Kafka here
                 print(f"[sent] normal={len(batch) - n_fraud:>5}  fraud={n_fraud:>3}  total={total:,}  "
-                      f"total_fraud={total_fraud:,}  sim={sim_time}  queue={ticks.qsize()}")
+                      f"total_fraud={total_fraud:,}  sim={sim_time}  queue={ticks.qsize()}  "
+                      f"gen={gen_ms:.0f}ms  send={send_ms:.0f}ms")
 
             remaining = deadline - time.monotonic()
             if remaining > 0:

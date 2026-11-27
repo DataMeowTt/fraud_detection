@@ -27,9 +27,12 @@ ACCOUNTS_SCHEMA = pa.schema([
 ])
 
 
-def write_accounts(accounts: list[dict]) -> None:
-    table = pa.Table.from_pylist(accounts, schema=ACCOUNTS_SCHEMA)
+def accounts_table(chunks) -> pa.Table:
+    """One arrow table from chunks of account dicts, kept in id order (the generator reads the first N rows)."""
+    return pa.concat_tables(pa.Table.from_pylist(chunk, schema=ACCOUNTS_SCHEMA) for chunk in chunks)
 
+
+def write_accounts(table: pa.Table) -> None:
     buffer = io.BytesIO()
     pq.write_table(table, buffer, compression="zstd")
     boto3.client("s3", region_name=AWS_REGION).put_object(
@@ -43,10 +46,20 @@ def write_accounts(accounts: list[dict]) -> None:
     print(f"[pool] overwrote Iceberg table {GLUE_DATABASE}.accounts")
 
 
-def read_accounts() -> list[dict]:
+def read_accounts(limit: int) -> list[dict]:
+    """The first `limit` accounts of the seed (it is in id order: ACC_00000, ACC_00001, ...)."""
     s3 = boto3.client("s3", region_name=AWS_REGION)
     try:
         body = s3.get_object(Bucket=S3_BUCKET, Key=ACCOUNTS_KEY)["Body"].read()
     except s3.exceptions.NoSuchKey:
         return []
-    return pq.read_table(io.BytesIO(body)).sort_by("account_id").to_pylist()
+    return first_rows(pq.ParquetFile(io.BytesIO(body)), limit)
+
+
+def first_rows(parquet: pq.ParquetFile, limit: int) -> list[dict]:
+    rows = []
+    for batch in parquet.iter_batches(batch_size=100_000):
+        rows.extend(batch.slice(0, limit - len(rows)).to_pylist())
+        if len(rows) >= limit:
+            break
+    return rows

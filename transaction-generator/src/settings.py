@@ -19,14 +19,23 @@ RULES_TOPIC        = "rules-updates"
 # GEN_* environment variables override the run parameters: the dashboard (dashboard/BE/routes/generator.py) sets them.
 SEED               = int(os.getenv("GEN_SEED", "42"))
 QUEUE_BUFFER_TICKS = 5
-# Ticks sent before the run to warm Kafka/Flink up: decided by Flink but never written to the tables.
-WARMUP_TICKS       = 10
 TPS_CONTROL_PATH   = "/tmp/tps_control"
 
 # The simulated clock runs in Vietnam local time; timestamps are emitted in UTC.
-LOCAL_TZ      = timezone(timedelta(hours=7))
-TICKS_PER_DAY = 60  # 1 tick = 1 real second = 24 simulated minutes
-SIM_SPEED     = 86_400 // TICKS_PER_DAY  # simulated seconds per real second
+LOCAL_TZ = timezone(timedelta(hours=7))
+
+# Speed of the simulated clock: 1 tick = 1 real second = 1 / TICKS_PER_DAY of a simulated day.
+#   60      demo           1 tick = 24 simulated minutes, 1 simulated day = 1 real minute
+#   21,600  benchmark 6h   1 tick = 4 simulated seconds,  1 simulated day = 6 real hours
+DEMO_TICKS_PER_DAY = 60
+TICKS_PER_DAY = int(os.getenv("GEN_TICKS_PER_DAY", str(DEMO_TICKS_PER_DAY)))
+if TICKS_PER_DAY <= 0 or 86_400 % TICKS_PER_DAY:
+    raise SystemExit(f"GEN_TICKS_PER_DAY={TICKS_PER_DAY}: must divide 86,400 (a whole number of simulated seconds per tick)")
+SIM_SPEED = 86_400 // TICKS_PER_DAY  # simulated seconds per real second
+
+# Ticks sent before the run to warm Kafka/Flink up: decided by Flink but never written to the tables.
+# In real seconds: 10 at demo speed, 2 minutes for a benchmark (10 ticks would only be 40 simulated seconds there).
+WARMUP_TICKS = 10 if TICKS_PER_DAY == DEMO_TICKS_PER_DAY else 120
 
 # Iceberg keeps every run and there is no run_id, so runs must never share simulated time. The simulated clock is a
 # continuous function of real time (SIM_EPOCH at REAL_EPOCH, then SIM_SPEED x faster), and a run starts at the next
@@ -49,7 +58,11 @@ def next_sim_midnight(real: datetime) -> datetime:
 
 
 # GEN_START_DATE=YYYY-MM-DD starts the run at that local midnight instead: the caller makes sure it comes after the
-# previous run's simulated time (the dashboard checks it against the Iceberg tables).
+# previous run's simulated time (the dashboard checks it against the Iceberg tables). Required at another speed than
+# the demo's: the automatic date comes from the clock above, which only holds at demo speed.
+if not os.getenv("GEN_START_DATE") and TICKS_PER_DAY != DEMO_TICKS_PER_DAY:
+    raise SystemExit(f"GEN_TICKS_PER_DAY={TICKS_PER_DAY} needs GEN_START_DATE=YYYY-MM-DD (after the previous run): "
+                     f"the automatic start date only holds at demo speed ({DEMO_TICKS_PER_DAY})")
 START_DATE = (datetime.fromisoformat(os.environ["GEN_START_DATE"]).replace(tzinfo=LOCAL_TZ)
               if os.getenv("GEN_START_DATE") else next_sim_midnight(datetime.now(timezone.utc)))
 
@@ -65,8 +78,20 @@ HOUR_LOAD = [
     0.80, 0.85, 0.75, 0.55, 0.35, 0.20,  # 18-23
 ]
 
+# Each tick's normal tx count is drawn from Poisson(curve value), with this generator (not the global one), so the
+# rest of the run stays reproducible. A fixed TPS (--tps / Set TPS) skips both the interpolation and the noise.
+LOAD_SEED = SEED + 1
+
 # ── Account pool ─────────────────────────────────────────────
-NUM_ACCOUNTS = 20_000
+# seed/accounts.parquet holds NUM_ACCOUNTS accounts (ACC_00000 .. ACC_2999999, in id order); a run uses the first
+# GEN_ACTIVE_ACCOUNTS of them. Demo: 20,000 (~11 tx per account per simulated day); benchmark 6h: all 3M (~35M tx a
+# day, the same ~11 per account). Familiar accounts are drawn inside blocks of FAMILIAR_BLOCK accounts, so any
+# multiple of it is a closed pool (every familiar account of an active account is active).
+NUM_ACCOUNTS    = int(os.getenv("GEN_NUM_ACCOUNTS", "3000000"))
+ACTIVE_ACCOUNTS = int(os.getenv("GEN_ACTIVE_ACCOUNTS", "20000"))
+FAMILIAR_BLOCK  = 20_000
+if ACTIVE_ACCOUNTS > NUM_ACCOUNTS or (ACTIVE_ACCOUNTS % FAMILIAR_BLOCK and ACTIVE_ACCOUNTS != NUM_ACCOUNTS):
+    raise SystemExit(f"GEN_ACTIVE_ACCOUNTS={ACTIVE_ACCOUNTS}: at most {NUM_ACCOUNTS:,} and a multiple of {FAMILIAR_BLOCK:,}")
 
 PERSONA_WEIGHTS = {"STUDENT": 0.20, "EMPLOYEE": 0.55, "MERCHANT": 0.10, "RETIREE": 0.15}
 
@@ -222,13 +247,13 @@ BRUTE_FORCE_BIG_AMOUNT  = 20_000_000
 # ML patterns: same shapes as ml-training/notebooks/generate_training_data.ipynb, under every Rule/CEP threshold.
 # ML fraud receivers look like ordinary accounts (ids above the pool's range), so the id never gives the label
 # away: who they are is only known from the ground truth (raw_transactions.fraud_pattern)
-FRD_MULE_ID_START     = 90_000       # ACC_90000.. mules
-FRD_MERCHANT_ID_START = 99_000       # ACC_99000.. merchants, merchant_id MER_99000..
+MULE_ID_RANGE         = 9_000                                # reused in a cycle (long after the last use)
+FRD_MULE_ID_START     = NUM_ACCOUNTS                         # ACC_3000000..ACC_3008999 mules
+FRD_MERCHANT_ID_START = NUM_ACCOUNTS + MULE_ID_RANGE         # ACC_3009000.. merchants, merchant_id MER_3009000..
 # Mules work in short campaigns, like rented accounts: a few collect from many victims for some hours, get emptied
 # and dropped, then fresh ones take over. So an active mule receives far more than a normal account (target_receiving_3h).
 ACTIVE_MULES        = 3
 MULE_LIFETIME_H     = (6, 12)
-MULE_ID_RANGE       = 9_000          # ACC_90000..ACC_98999, reused in a cycle (long after the last use)
 N_FRD_MERCHANTS     = 300
 ML_FRAUD_MAX_AMOUNT = 999_000_000    # just under the HIGH_AMOUNT_SINGLE rule
 

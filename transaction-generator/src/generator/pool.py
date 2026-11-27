@@ -2,7 +2,7 @@ import random
 from collections import defaultdict
 
 from src.settings import (
-    ACCOUNT_AGE_BUCKETS, ACCOUNT_LOCATION_SPREAD_DEG, CITY_COORDS, FAMILIAR_ACCOUNTS_RANGE,
+    ACCOUNT_AGE_BUCKETS, ACCOUNT_LOCATION_SPREAD_DEG, CITY_COORDS, FAMILIAR_ACCOUNTS_RANGE, FAMILIAR_BLOCK,
     IP_PREFIX_POOL, KYC_LEVEL_WEIGHTS, KYC_STATUS_WEIGHTS, MCC_TELECOM, MCC_UTILITIES,
     MERCHANT_MCC_WEIGHTS, NUM_ACCOUNTS, PERSONA_AVG_AMOUNT, PERSONA_WEIGHTS, SEED,
 )
@@ -18,21 +18,30 @@ def pick_age_days() -> int:
     return random.randint(lo[bucket], hi[bucket])
 
 
-def build_accounts() -> list[dict]:
-    ids = [f"ACC_{i:05d}" for i in range(NUM_ACCOUNTS)]
+def account_id(i: int) -> str:
+    return f"ACC_{i:05d}"  # at least 5 digits: ACC_00000 .. ACC_99999, then ACC_100000 .. ACC_2999999
+
+
+def build_accounts(first: int, count: int) -> list[dict]:
+    """Accounts first .. first+count-1. Familiar accounts come from the account's own FAMILIAR_BLOCK, so a run
+    using the first k blocks never transfers to an account outside them."""
     accounts = []
-    for i, account_id in enumerate(ids):
+    cities = list(CITY_COORDS.values())
+    for i in range(first, first + count):
         persona = pick(PERSONA_WEIGHTS)
         avg_30d = round(random.uniform(*PERSONA_AVG_AMOUNT[persona]), -3)
         avg_7d = round(avg_30d * random.uniform(0.8, 1.25), -3)
         avg_24h = round(avg_7d * random.uniform(0.5, 1.6), -3)
-        city_lat, city_lon = random.choice(list(CITY_COORDS.values()))
+        city_lat, city_lon = random.choice(cities)
 
+        block = i - i % FAMILIAR_BLOCK
+        block_size = min(FAMILIAR_BLOCK, NUM_ACCOUNTS - block)
         n_familiar = random.randint(*FAMILIAR_ACCOUNTS_RANGE)
-        familiar = [ids[j] for j in random.sample(range(NUM_ACCOUNTS), n_familiar + 1) if j != i][:n_familiar]
+        familiar = [account_id(block + j) for j in random.sample(range(block_size), n_familiar + 1)
+                    if block + j != i][:n_familiar]
 
         accounts.append({
-            "account_id":       account_id,
+            "account_id":       account_id(i),
             "avg_amount_24h":   int(avg_24h),
             "avg_amount_7d":    int(avg_7d),
             "avg_amount_30d":   int(avg_30d),
@@ -77,11 +86,30 @@ class Pool:
                 return account
 
 
-# AWS_PROFILE=fraud-detection python -m src.generator.pool   (writes seed/ and overwrites fraud.accounts)
-if __name__ == "__main__":
-    from src.infra.lake import write_accounts
-
+def build_pool(chunk: int = 100_000):
+    """All NUM_ACCOUNTS accounts in id order, a chunk of dicts at a time (3M dicts at once would take several GB)."""
     random.seed(SEED)
-    accounts = build_accounts()
-    write_accounts(accounts)
-    print(f"[pool] seeded {len(accounts):,} accounts")
+    for first in range(0, NUM_ACCOUNTS, chunk):
+        yield build_accounts(first, min(chunk, NUM_ACCOUNTS - first))
+
+
+# AWS_PROFILE=fraud-detection python -m src.generator.pool             (writes seed/ and overwrites fraud.accounts)
+# AWS_PROFILE=fraud-detection python -m src.generator.pool --local F   (writes only the parquet file F: no AWS)
+if __name__ == "__main__":
+    import argparse
+
+    from src.infra.lake import accounts_table, write_accounts
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--local", help="write the seed to this local parquet file instead of S3 + Iceberg")
+    args = parser.parse_args()
+
+    table = accounts_table(build_pool())
+    if args.local:
+        import pyarrow.parquet as pq
+
+        pq.write_table(table, args.local, compression="zstd")
+        print(f"[pool] wrote {args.local}")
+    else:
+        write_accounts(table)
+    print(f"[pool] seeded {table.num_rows:,} accounts")

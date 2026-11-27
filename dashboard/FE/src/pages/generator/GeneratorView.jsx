@@ -34,22 +34,66 @@ function Field({ label, hint, children }) {
 }
 
 // fraud tx per normal tx averaged over a simulated day, weighted by that hour's normal volume
-function avgFraudRatio(defaults, form) {
+// (the generator interpolates the curve linearly between hours, which keeps the same daily average)
+function avgFraudRatio(defaults, form, ticksPerDay) {
   const { hour_load: load, fraud_ratio_by_hour: ratio } = defaults;
   const scale = Number(form.fraud_scale) || 0;
   const volume = load.map((l) => (form.mode === 'fixed'
     ? Number(form.fixed_tps) || 0
     : Number(form.min_tps) + (Number(form.max_tps) - Number(form.min_tps)) * l));
   const total = volume.reduce((a, b) => a + b, 0);
-  if (!total) return { avg: 0, peak: 0, perDay: 0 };
+  if (!total) return { avg: 0, peak: 0, perDay: 0, normalPerDay: 0, peakTps: 0 };
   const fraud = volume.reduce((sum, v, h) => sum + v * ratio[h] * scale, 0);
-  const ticksPerHour = defaults.ticks_per_day / 24;
-  return { avg: fraud / total, peak: Math.max(...ratio) * scale, perDay: fraud * ticksPerHour, normalPerDay: total * ticksPerHour };
+  const ticksPerHour = ticksPerDay / 24;
+  return {
+    avg: fraud / total,
+    peak: Math.max(...ratio) * scale,
+    perDay: fraud * ticksPerHour,
+    normalPerDay: total * ticksPerHour,
+    peakTps: Math.max(...volume),
+  };
+}
+
+const fmtCount = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : fmtNum(Math.round(n)));
+const fmtDuration = (s) => (s >= 3600 ? `${Math.floor(s / 3600)} h ${String(Math.round((s % 3600) / 60)).padStart(2, '0')} min`
+  : s >= 60 ? `${Math.round(s / 60)} min` : `${Math.round(s)} s`);
+
+// what the chosen speed and settings mean in transactions and wall-clock time
+function Estimate({ speed, form, fraud, nodeEndsAt }) {
+  const days = Number(form.days) || null;
+  const perDay = fraud.normalPerDay + fraud.perDay;
+  const seconds = days ? Math.round(days * speed.ticks_per_day) + (Number(form.warmup) || 0) : null;
+  const endsAt = seconds ? new Date(Date.now() + seconds * 1000) : null;
+  const nodeEnd = nodeEndsAt ? new Date(nodeEndsAt.replace(' ', 'T').slice(0, 23) + 'Z') : null;
+  const tickSim = 86400 / speed.ticks_per_day;
+  return (
+    <div className="rounded-md border border-figma-hairline bg-figma-surfaceSoft px-3 py-2.5 space-y-1 text-caption normal-case font-mono">
+      <div>
+        1 tick = {tickSim >= 60 ? `${tickSim / 60} simulated min` : `${tickSim} simulated s`} · 1 simulated hour = {fmtDuration(speed.ticks_per_day / 24)} real
+      </div>
+      <div>
+        ≈ {fmtCount(perDay)} tx · ≈ {fmtCount(fraud.perDay)} fraud per simulated day · peak {fmtNum(Math.round(fraud.peakTps))} tps
+        {' · '}≈ {(perDay / speed.active_accounts).toFixed(0)} tx / account / day ({fmtCount(speed.active_accounts)} accounts)
+      </div>
+      <div>
+        {seconds
+          ? <>runs ≈ {fmtDuration(seconds)} (warmup included) → ends ≈ {endsAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}{days ? ` · ≈ ${fmtCount(perDay * days)} tx in all` : ''}</>
+          : 'runs until Stop'}
+      </div>
+      {nodeEnd && endsAt && endsAt > nodeEnd && (
+        <div className="text-figma-accentMagenta font-bold">
+          ⚠ This node terminates at {nodeEnd.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} (its TTL), before the run ends:
+          start a longer one, e.g. infra/scripts/up.sh stack --hours {Math.ceil(seconds / 3600) + 2} --on-demand
+        </div>
+      )}
+    </div>
+  );
 }
 
 function RunForm({ status, disabled }) {
-  const { defaults, default_start: defaultStart, earliest_start: earliest } = status;
+  const { defaults, default_start: defaultStart, earliest_start: earliest, speeds = {}, node_ends_at: nodeEndsAt } = status;
   const [form, setForm] = useState({
+    speed: 'demo',
     start_date: '',
     mode: 'curve',
     min_tps: String(defaults.min_tps),
@@ -63,8 +107,22 @@ function RunForm({ status, disabled }) {
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
-  const fraud = avgFraudRatio(defaults, form);
-  const ticks = form.days ? Math.max(1, Math.round(Number(form.days) * defaults.ticks_per_day)) : null;
+  const speed = speeds[form.speed] || { label: 'Demo', ticks_per_day: defaults.ticks_per_day, active_accounts: 20000 };
+  const fraud = avgFraudRatio(defaults, form, speed.ticks_per_day);
+  const ticks = form.days ? Math.max(1, Math.round(Number(form.days) * speed.ticks_per_day)) : null;
+  // a speed comes with its own presets (throughput curve, warmup, days): picking it fills them in
+  const pickSpeed = (id) => {
+    const s = speeds[id];
+    setForm((f) => ({
+      ...f,
+      speed: id,
+      mode: 'curve',
+      min_tps: String(s.min_tps),
+      max_tps: String(s.max_tps),
+      warmup: String(s.warmup),
+      days: s.days ? String(s.days) : '',
+    }));
+  };
 
   const submit = async (e) => {
     e.preventDefault();
@@ -72,6 +130,7 @@ function RunForm({ status, disabled }) {
     setError(null);
     try {
       await postJson('/generator/start', {
+        speed: form.speed,
         start_date: form.start_date || null,
         min_tps: Number(form.min_tps),
         max_tps: Number(form.max_tps),
@@ -92,6 +151,26 @@ function RunForm({ status, disabled }) {
     <Card title="Run settings" icon={SlidersHorizontal} subtitle="Every run resets Flink and the Kafka topics, then publishes the rules before the first transaction.">
       <form onSubmit={submit} className="space-y-4">
         <fieldset disabled={disabled || busy} className="space-y-4">
+          <Field label="Speed" hint={form.speed === 'benchmark_6h'
+            ? '1 simulated day = 6 real hours on the 3M-account pool (~11 tx per account a day, as in the demo). Keep the node up long enough.'
+            : '1 simulated day = 1 real minute on 20,000 accounts.'}
+          >
+            <div className="flex items-center space-x-1 bg-figma-surfaceSoft p-1 rounded-pill border border-figma-hairline w-fit">
+              {Object.entries(speeds).map(([id, s]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => pickSpeed(id)}
+                  className={`px-3 py-1 rounded-pill text-caption transition-colors ${
+                    form.speed === id ? 'bg-figma-primary text-figma-onPrimary font-bold' : 'hover:bg-figma-canvas'
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          </Field>
+
           <Field
             label="Start date (simulated, local midnight)"
             hint={`Empty = ${defaultStart}.${earliest ? ` Must be on or after ${earliest} (end of the previous run).` : ''}`}
@@ -138,16 +217,18 @@ function RunForm({ status, disabled }) {
           </Field>
 
           <div className="grid grid-cols-3 gap-3">
-            <Field label="Simulated days" hint={ticks ? `${ticks} ticks ≈ ${ticks}s` : 'empty = until Stop'}>
+            <Field label="Simulated days" hint={ticks ? `${fmtNum(ticks)} ticks ≈ ${fmtDuration(ticks)}` : 'empty = until Stop'}>
               <input type="number" min="0.01" step="any" value={form.days} onChange={set('days')} className={inputClass} placeholder="∞" />
             </Field>
-            <Field label="Warmup ticks" hint="not recorded">
+            <Field label="Warmup ticks" hint="real seconds, not recorded">
               <input type="number" min="0" value={form.warmup} onChange={set('warmup')} className={inputClass} required />
             </Field>
             <Field label="Seed">
               <input type="number" value={form.seed} onChange={set('seed')} className={inputClass} required />
             </Field>
           </div>
+
+          <Estimate speed={speed} form={form} fraud={fraud} nodeEndsAt={nodeEndsAt} />
 
           <button
             type="submit"
@@ -214,6 +295,29 @@ function LiveControls({ run }) {
   );
 }
 
+// progress of a run with a set length (1 tick = 1 real second), and how the generator keeps up with its 1s budget
+function Progress({ run }) {
+  const share = Math.min(1, run.ticks / run.total_ticks);
+  const left = Math.max(0, run.total_ticks - run.ticks);
+  return (
+    <div className="space-y-1.5">
+      <div className="h-2 rounded-pill bg-figma-surfaceSoft border border-figma-hairline overflow-hidden">
+        <div className="h-full bg-figma-success transition-all" style={{ width: `${(share * 100).toFixed(1)}%` }} />
+      </div>
+      <div className="flex flex-wrap justify-between gap-2 text-caption font-mono normal-case">
+        <span>
+          {(share * 100).toFixed(1)}% · {fmtNum(run.ticks)} / {fmtNum(run.total_ticks)} ticks
+          {run.active && left > 0 && ` · ETA ${fmtDuration(left)}`}
+        </span>
+        <span className={run.overruns ? 'text-figma-accentMagenta font-bold' : ''}>
+          {run.gen_ms != null && `gen ${fmtNum(run.gen_ms)} ms · send ${fmtNum(run.send_ms)} ms · `}
+          overruns {fmtNum(run.overruns || 0)}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 function RunStatus({ run }) {
   if (!run) {
     return (
@@ -231,12 +335,18 @@ function RunStatus({ run }) {
     >
       <div className="space-y-4">
         <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
-          <StatCard label="Ticks sent" value={fmtNum(run.ticks)} sub={`${(run.ticks / 60).toFixed(2)} simulated days`} />
+          <StatCard
+            label="Ticks sent"
+            value={fmtNum(run.ticks)}
+            sub={`${(run.ticks / (run.ticks_per_day || 60)).toFixed(2)} simulated days`}
+          />
           <StatCard label="Transactions" value={fmtNum(run.total)} sub={`last tick ${fmtNum(run.last_normal + run.last_fraud)}`} />
           <StatCard label="Fraud" value={fmtNum(run.total_fraud)} sub={`last tick ${fmtNum(run.last_fraud)}`} tone="pink" />
           <StatCard label="Simulated time" value={run.sim_time ? fmtSim(run.sim_time) : '—'} sub={`from ${fmtSim(run.sim_start)} (UTC)`} tone="cream" />
         </div>
+        {run.total_ticks && <Progress run={run} />}
         <div className="text-caption font-mono normal-case">
+          {run.speed === 'benchmark_6h' ? 'Benchmark 6h · ' : ''}
           started {fmtTime(run.started_at)}{run.ended_at && ` · ended ${fmtTime(run.ended_at)} · exit ${run.exit_code}`}
           {' · '}fraud × {run.params.fraud_scale} · seed {run.params.seed}
           {run.params.days ? ` · ${run.params.days} days` : ' · until stopped'}
