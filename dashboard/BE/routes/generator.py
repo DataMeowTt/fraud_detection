@@ -17,9 +17,11 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from athena import jsonable
+from athena import jsonable, query, ts
+from cache import ttl_cache
 from sim_window import RUN_GAP
 from sim_window import clock as run_clock
+from sql import DECISIONS, DLQ
 
 # Where transaction-generator lives (the folder holding src/): next to dashboard/ in the repo, /app/generator in the image
 GENERATOR_DIR = os.getenv("GENERATOR_DIR") or str(Path(__file__).resolve().parents[3] / "transaction-generator")
@@ -28,11 +30,15 @@ GENERATOR_PYTHON = os.getenv("GENERATOR_PYTHON", sys.executable)
 
 sys.path.insert(0, GENERATOR_DIR)
 from src import settings as gen  # noqa: E402  the generator's defaults; settings.py only reads the environment
+from src.generator import bad_messages  # noqa: E402  DLQ demo cases
 
 STOP_TIMEOUT_S = 30  # SIGINT lets the generator flush Kafka; killed if it is still alive after this
 LOG_LINES = 200
 
 SENT = re.compile(r"\[sent\] normal=\s*(\d+)\s+fraud=\s*(\d+)\s+total=([\d,]+)\s+total_fraud=([\d,]+)\s+sim=(\S+)")
+BAD_SENT = re.compile(r"\[bad\] sent (\w+) (tx_[0-9a-f]{32})")
+TX_ID = r"tx_[0-9a-f]{32}"
+DLQ_MARGIN = timedelta(minutes=5)  # failed_at / produced_at of an injected message are after the run started
 
 router = APIRouter(prefix="/api/generator")
 
@@ -66,6 +72,8 @@ class Run:
         self.ticks = self.total = self.total_fraud = self.last_normal = self.last_fraud = 0
         self.sim_time = None
         self.log = deque(maxlen=LOG_LINES)
+        self.bad = []          # injected malformed messages the generator sent: {case, tx_id, sent_at}
+        self.bad_queued = 0    # injected, not sent yet (the generator sends them with its next recorded tick)
 
     @property
     def active(self) -> bool:
@@ -86,6 +94,9 @@ class Run:
             self.total, self.total_fraud = int(m[3].replace(",", "")), int(m[4].replace(",", ""))
             if m[5] != "-":
                 self.sim_time = datetime.fromisoformat(m[5].replace("Z", "+00:00"))
+        elif m := BAD_SENT.match(line):
+            self.bad.append({"case": m[1], "tx_id": m[2], "sent_at": jsonable(datetime.now(timezone.utc))})
+            self.bad_queued = max(0, self.bad_queued - 1)
 
     def finish(self, code: int) -> None:
         self.exit_code = code
@@ -110,6 +121,8 @@ class Run:
             "sim_start": jsonable(sim_start),
             "sim_time": jsonable(self.sim_time) if self.sim_time else None,
             "log": list(self.log),
+            "bad_sent": len(self.bad),
+            "bad_queued": self.bad_queued,
         }
 
 
@@ -168,6 +181,7 @@ def status():
             "ticks_per_day": gen.TICKS_PER_DAY,
             "hour_load": gen.HOUR_LOAD,
             "fraud_ratio_by_hour": gen.FRAUD_RATIO_BY_HOUR,
+            "bad_cases": bad_messages.CASES,
         },
     }
 
@@ -240,3 +254,70 @@ def tps(change: TpsChange):
             raise HTTPException(409, "the generator is not accepting input")
         current.fixed_tps = change.tps
         return {"fixed_tps": current.fixed_tps}
+
+
+class BadInject(BaseModel):
+    case: str = Field(description="One of the generator's bad_messages.CASES")
+
+
+# DLQ demo: queue one malformed message; the generator sends it with its next recorded tick
+@router.post("/bad")
+def inject_bad(body: BadInject):
+    if body.case not in bad_messages.CASES:
+        raise HTTPException(400, f"case must be one of {', '.join(bad_messages.CASES)}")
+    with lock:
+        if not current or not current.active or current.stop_requested:
+            raise HTTPException(409, "no active generator run")
+        try:
+            current.proc.stdin.write(f"bad {body.case}\n")
+            current.proc.stdin.flush()
+        except (BrokenPipeError, ValueError):
+            raise HTTPException(409, "the generator is not accepting input")
+        current.bad_queued += 1
+        return {"bad_queued": current.bad_queued}
+
+
+# What became of each injected message, from the tables (so up to a Flink checkpoint, ~60s, behind):
+# its Flink failures (one fraud.dlq_records row per attempt), dlq-tool's drop (dlq_topic transactions-dlq-parked)
+# or its decision after a successful replay. tx_id is read from raw_payload: a truncated message has no parsed tx_id.
+@router.get("/bad")
+def bad_outcomes():
+    with lock:
+        sent = list(current.bad) if current else []
+        started = current.started_at if current else None
+    if not sent:
+        return {"messages": []}
+    found = trace(tuple(m["tx_id"] for m in sent), started)
+    return {"messages": [{**m, **found.get(m["tx_id"], EMPTY_TRACE)} for m in reversed(sent)]}
+
+
+EMPTY_TRACE = {"failures": [], "dropped": None, "recovered": False, "outcome": "SENT"}
+
+
+@ttl_cache
+def trace(tx_ids: tuple, started: datetime) -> dict:
+    ids = ", ".join(f"'{t}'" for t in tx_ids if re.fullmatch(TX_ID, t))
+    since = ts(started - DLQ_MARGIN)
+    rows = query(f"""
+        SELECT regexp_extract(raw_payload, '{TX_ID}') AS tx_id, dlq_topic, error_type, attempt, error_message
+        FROM {DLQ}
+        WHERE failed_at >= {since} AND regexp_extract(raw_payload, '{TX_ID}') IN ({ids})
+    """)
+    decided = {r["tx_id"] for r in query(f"""
+        SELECT tx_id FROM {DECISIONS} t WHERE t.produced_at >= {since} AND t.tx_id IN ({ids})
+    """)}
+
+    out = {}
+    for tx_id in tx_ids:
+        mine = [r for r in rows if r["tx_id"] == tx_id]
+        failures = sorted(({"attempt": r["attempt"], "error_type": r["error_type"]}
+                           for r in mine if r["dlq_topic"] == "transactions-dlq"), key=lambda f: f["attempt"])
+        parked = next((r for r in mine if r["dlq_topic"] != "transactions-dlq"), None)
+        dropped = None
+        if parked:
+            m = re.match(r"\[parked: ([^\]]+)\]", parked["error_message"] or "")
+            dropped = m[1] if m else "dropped"
+        recovered = tx_id in decided
+        outcome = "RECOVERED" if recovered else "DROPPED" if dropped else "IN_DLQ" if failures else "SENT"
+        out[tx_id] = {"failures": failures, "dropped": dropped, "recovered": recovered, "outcome": outcome}
+    return out

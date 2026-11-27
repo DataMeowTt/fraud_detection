@@ -215,6 +215,17 @@ load. `--warmup 0` skips it.
 stdin (`auto` goes back to the hourly curve), or `docker exec dashboard-be sh -c "echo 2000 > /tmp/tps_control"`.
 It applies after the ~5 ticks already buffered.
 
+**Inject a malformed message** (DLQ demo): "Inject" in the dashboard (`POST /api/generator/bad`) or `bad <CASE>` + Enter
+on stdin. It goes to `transactions` (not `raw-transactions`) with the next recorded tick, built from that tick's last
+transaction with a new `tx_id` (`src/generator/bad_messages.py`):
+
+| Case | Flink | dlq-tool |
+|---|---|---|
+| `OVERFLOW_AMOUNT` (amount = 2^64 − 1) | `MAPPING_ERROR` (above Java's long) | schema OK → replayed ×3 → dropped "still failing after 3 replays" |
+| `AMOUNT_AS_STRING` (`"<amount>.7"`) | `SCHEMA_VIOLATION` | `round_amount` fixes it → replayed once → decided (recovered) |
+| `MISSING_FIELD` (no `channel`) | `SCHEMA_VIOLATION` | still invalid → dropped at once |
+| `TRUNCATED_JSON` | `INVALID_JSON` | not JSON → dropped at once |
+
 **Evaluate** through Athena once Flink has committed the last rows (next checkpoint, ~60 s). At the end of a run the
 generator prints the window to pass (simulated + wall clock):
 

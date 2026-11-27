@@ -11,7 +11,7 @@ monitoring live in Grafana (`real-time/infra`, http://localhost:3000); this app 
 | Alert Queue | ALERT / BLOCK transactions with filters, investigation drawer, analyst review actions (kept in the browser) |
 | Account Risk | Senders flagged most often, money flowing to blacklisted (`BL_ACC_`) accounts |
 | Model Health | ML-scored transactions against the ground truth: confusion matrix, ROC / PR-AUC, score distribution, quality and latency over time |
-| Transaction Generator | Start / stop a generator run (start date, min–max or fixed TPS, fraud × curve, days, warmup, seed), change TPS live, follow its log; **Fraud rules**: add / edit / disable / delete the Flink rule layer's rules (published to `rules-updates` at once, and by the next run). Number and boolean columns take one rule each, `amount` only `>` / `≥`; the set lives in the API process (a restart goes back to the generator's 4 defaults) |
+| Transaction Generator | Start / stop a generator run (start date, min–max or fixed TPS, fraud × curve, days, warmup, seed), change TPS live, follow its log; **Bad messages · DLQ demo**: inject one of 4 malformed messages into the run (sent with the next tick) and follow each through Flink's DLQ, dlq-tool's replays and drop, read from `fraud.dlq_records` / `decision_transactions` (~1 min behind); **Fraud rules**: add / edit / disable / delete the Flink rule layer's rules (published to `rules-updates` at once, and by the next run). Number and boolean columns take one rule each, `amount` only `>` / `≥`; the set lives in the API process (a restart goes back to the generator's 4 defaults) |
 
 ```
 FE (nginx, :8080)  ──/api──►  BE (FastAPI, :8000)  ──SQL──►  Athena ──► Iceberg on S3 (Glue database fraud)

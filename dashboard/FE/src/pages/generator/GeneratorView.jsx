@@ -3,6 +3,7 @@ import { Play, Square, SlidersHorizontal, Activity, Terminal } from 'lucide-reac
 import { Card, StatCard, ErrorBanner, Loading } from '../../components/ui';
 import { useApi, postJson } from '../../api/client';
 import { fmtNum, fmtSim, fmtTime } from '../../lib/format';
+import BadMessages from './BadMessages';
 import RuleEditor from './RuleEditor';
 
 const ACTIVE_LABEL = {
@@ -275,6 +276,9 @@ export default function GeneratorView() {
           <RunStatus run={run} />
           <RunLog lines={run?.log || []} />
         </div>
+      </div>
+      <div className="mt-4">
+        <BadMessages run={run} cases={data.defaults.bad_cases || {}} />
       </div>
       <div className="mt-4">
         <RuleEditor />

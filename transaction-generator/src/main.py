@@ -6,10 +6,13 @@ import threading
 import time
 from datetime import datetime, timezone
 
+from src.generator import bad_messages
 from src.generator.engine import generate
 from src.generator.pool import Pool
 from src.infra.fresh_run import start_fresh_run
-from src.infra.kafka import create_producer, send_raw_transaction, send_rule, send_transaction, to_payload
+from src.infra.kafka import (
+    create_producer, send_bad_transaction, send_raw_transaction, send_rule, send_transaction, to_payload,
+)
 from src.infra.lake import read_accounts
 from src.settings import (
     KAFKA_BOOTSTRAP_SERVERS, MAX_THROUGHPUT, MIN_THROUGHPUT, QUEUE_BUFFER_TICKS, RULES, SEED, START_DATE,
@@ -40,10 +43,24 @@ def set_tps(tps_ref: list, raw: str) -> None:
         tps_ref[0] = new_tps
 
 
-def stdin_tps_worker(tps_ref: list) -> None:
+# "bad <CASE>" queues a malformed message (bad_messages.py) for the next recorded tick
+def queue_bad(bad_queue: queue.SimpleQueue, raw: str) -> None:
+    case = raw.split(maxsplit=1)[1].strip().upper() if " " in raw else ""
+    if case not in bad_messages.CASES:
+        print(f"[bad] unknown case {case!r}: one of {', '.join(bad_messages.CASES)}")
+        return
+    bad_queue.put(case)
+    print(f"[bad] queued {case} (sent with the next tick)")
+
+
+# stdin: a TPS / 'auto', or "bad <CASE>"
+def stdin_worker(tps_ref: list, bad_queue: queue.SimpleQueue) -> None:
     for line in sys.stdin:
-        if line.strip():
-            set_tps(tps_ref, line.strip())
+        line = line.strip()
+        if line.lower().startswith("bad"):
+            queue_bad(bad_queue, line)
+        elif line:
+            set_tps(tps_ref, line)
 
 
 # Non-interactive TPS control for benchmarks: docker exec <container> sh -c "echo 2000 > /tmp/tps_control"
@@ -97,15 +114,17 @@ def main():
     time.sleep(2)  # let rules reach Flink's broadcast state before the first transaction
 
     ticks = queue.Queue(maxsize=QUEUE_BUFFER_TICKS)
+    bad_queue = queue.SimpleQueue()
     stop = threading.Event()
     for thread in (
         threading.Thread(target=generator_worker, args=(tps_ref, pool, args.warmup, ticks, stop),
                          daemon=True),
-        threading.Thread(target=stdin_tps_worker, args=(tps_ref,), daemon=True),
+        threading.Thread(target=stdin_worker, args=(tps_ref, bad_queue), daemon=True),
         threading.Thread(target=file_tps_worker, args=(tps_ref, stop), daemon=True),
     ):
         thread.start()
-    print(f"[tps] {describe(tps_ref[0])} — type a TPS or 'auto' + Enter (or write it to {TPS_CONTROL_PATH})")
+    print(f"[tps] {describe(tps_ref[0])} — type a TPS or 'auto' + Enter (or write it to {TPS_CONTROL_PATH}); "
+          f"'bad <CASE>' injects a malformed message ({', '.join(bad_messages.CASES)})")
 
     total = total_fraud = sent_ticks = 0
     sim_end = None
@@ -119,11 +138,18 @@ def main():
                 warmup, batch = False, []
             if batch and not warmup and real_start is None:
                 real_start = datetime.now(timezone.utc)
+            payload = None
             for tx in batch:
                 payload = to_payload(tx)
                 send_transaction(producer, payload, warmup=warmup)
                 if not warmup:
                     send_raw_transaction(producer, payload, tx)
+            # injected malformed messages: built from this tick's last tx, recorded ticks only
+            while payload and not warmup and not bad_queue.empty():
+                case = bad_queue.get()
+                tx_id, data = bad_messages.build(case, payload)
+                send_bad_transaction(producer, payload["source_account"]["source_account_id"], data)
+                print(f"[bad] sent {case} {tx_id} ({bad_messages.CASES[case]})")
             if warmup:
                 print(f"[warmup] sent={len(batch):>5}  sim={batch[-1]['event_timestamp']}  (not recorded)")
             else:

@@ -44,6 +44,12 @@ def send_raw_transaction(producer: Producer, payload: dict, tx: dict) -> None:
     producer.poll(0)
 
 
+# DLQ demo (generator/bad_messages.py): raw bytes, as a broken producer would send them
+def send_bad_transaction(producer: Producer, key: str, data: bytes) -> None:
+    producer.produce(TRANSACTIONS_TOPIC, key=key.encode(), value=data)
+    producer.poll(0)
+
+
 def send_rule(producer: Producer, rule: dict) -> None:
     producer.produce(RULES_TOPIC, key=rule["rule_id"].encode(), value=orjson.dumps(rule))
     producer.poll(0)
