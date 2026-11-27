@@ -22,9 +22,15 @@ def connection():
     return connect(work_group=ATHENA_WORKGROUP, region_name=AWS_REGION, schema_name=DB)
 
 
+def utc(dt: datetime) -> datetime:
+    """Athena returns `timestamp` (e.g. from_unixtime) as naive datetimes that are UTC; astimezone() alone would
+    read them as the server's local time."""
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+
+
 def ts(dt: datetime) -> str:
     """A server-side datetime as a Trino literal (UTC)."""
-    return f"TIMESTAMP '{dt.astimezone(timezone.utc).strftime(TIME_FORMAT)} UTC'"
+    return f"TIMESTAMP '{utc(dt).strftime(TIME_FORMAT)} UTC'"
 
 
 def literal(value) -> str:
@@ -38,7 +44,7 @@ def literal(value) -> str:
 
 def jsonable(value):
     if isinstance(value, datetime):
-        return value.astimezone(timezone.utc).strftime(TIME_FORMAT)
+        return utc(value).strftime(TIME_FORMAT)
     if isinstance(value, Decimal):
         return float(value)
     return value
