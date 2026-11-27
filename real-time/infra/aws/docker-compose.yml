@@ -28,6 +28,8 @@ services:
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      # Simulated event time runs ahead of the wall clock; Kafka 4.x rejects record timestamps > 1 h in the future by default
+      KAFKA_LOG_MESSAGE_TIMESTAMP_AFTER_MAX_MS: 9223372036854775807
       CLUSTER_ID: ncl5s5sGQ_WR3agTwWgqzQ
       KAFKA_HEAP_OPTS: "-Xmx2g -Xms2g"
     volumes:
