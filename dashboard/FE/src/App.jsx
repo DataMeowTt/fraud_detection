@@ -9,7 +9,6 @@ import AlertQueueView from './pages/alerts/AlertQueueView';
 import InvestigationDrawer from './pages/alerts/InvestigationDrawer';
 import AccountRiskView from './pages/accounts/AccountRiskView';
 import ModelHealthView from './pages/model-health/ModelHealthView';
-import { useModelTelemetry } from './pages/model-health/useModelTelemetry';
 import GeneratorView from './pages/generator/GeneratorView';
 import { useApi } from './api/client';
 import { useAlertChime } from './hooks/useAlertChime';
@@ -21,7 +20,7 @@ const SUBTITLES = {
   rules: 'Precision and customer friction of every rule and CEP pattern.',
   queue: 'Alerted and blocked transactions awaiting analyst review.',
   accounts: 'Senders generating the most alerts and money flowing to mule / blacklisted accounts.',
-  health: 'ML layer is disabled — simulated telemetry for layout only.',
+  health: 'XGBoost scores of the ML-scored transactions against the ground-truth labels.',
   generator: 'Start, tune and stop the synthetic transaction stream sent to Kafka.',
 };
 
@@ -42,7 +41,6 @@ export default function App() {
   const [auditLogs, setAuditLogs] = useState([SESSION_START]);
   const [showAuditModal, setShowAuditModal] = useState(false);
   const [reviews, handleReview] = useReviews();
-  const modelTelemetry = useModelTelemetry(activeTab === 'health');
   const refreshMs = autoRefresh ? 60000 : 0;  // the API caches each answer for 60s (Athena)
 
   const { data: simClock } = useApi('/clock', {}, refreshMs);
@@ -79,7 +77,7 @@ export default function App() {
           setAutoRefresh={setAutoRefresh}
           updatedAt={updatedAt}
           simClock={simClock}
-          showControls={activeTab !== 'health' && activeTab !== 'generator'}
+          showControls={activeTab !== 'generator'}
         />
 
         <main className="flex-1 max-w-[1600px] w-full mx-auto p-4 space-y-4">
@@ -88,7 +86,7 @@ export default function App() {
           {activeTab === 'rules' && <RulesView {...viewProps} />}
           {activeTab === 'queue' && <AlertQueueView {...viewProps} reviews={reviews} onSelect={setSelectedAlert} />}
           {activeTab === 'accounts' && <AccountRiskView {...viewProps} />}
-          {activeTab === 'health' && <ModelHealthView modelTelemetry={modelTelemetry} />}
+          {activeTab === 'health' && <ModelHealthView {...viewProps} />}
           {activeTab === 'generator' && <GeneratorView />}
         </main>
 

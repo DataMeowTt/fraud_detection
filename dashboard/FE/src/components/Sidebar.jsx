@@ -8,7 +8,7 @@ export const TABS = [
   { id: 'rules', label: 'Rule Effectiveness', icon: ListChecks },
   { id: 'queue', label: 'Alert Queue', icon: Inbox },
   { id: 'accounts', label: 'Account Risk', icon: Users },
-  { id: 'health', label: 'Model Health (demo)', icon: Cpu },
+  { id: 'health', label: 'Model Health', icon: Cpu },
   { id: 'generator', label: 'Transaction Generator', icon: Send },
 ];
 
