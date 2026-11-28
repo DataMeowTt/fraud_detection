@@ -60,6 +60,20 @@ data "aws_iam_policy_document" "stack" {
     actions   = ["s3:GetObject"]
     resources = ["${local.bucket_arn}/models/*", "${local.bucket_arn}/seed/*", "${local.bucket_arn}/deploy/stack/*"]
   }
+  # dashboard tab Batch / Gold: the batch's Gold marts (data under warehouse/, already readable) and its reports
+  statement {
+    sid       = "ReadBatchReports"
+    actions   = ["s3:GetObject"]
+    resources = ["${local.bucket_arn}/reports/daily/*"]
+  }
+  statement {
+    sid     = "GlueGoldRead"
+    actions = ["glue:GetDatabase", "glue:GetTable", "glue:GetTables", "glue:GetPartition", "glue:GetPartitions"]
+    resources = [
+      "arn:aws:glue:${var.aws_region}:${local.account_id}:database/${aws_glue_catalog_database.batch["fraud_gold"].name}",
+      "arn:aws:glue:${var.aws_region}:${local.account_id}:table/${aws_glue_catalog_database.batch["fraud_gold"].name}/*",
+    ]
+  }
   statement {
     sid = "GlueTables"
     actions = [

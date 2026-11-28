@@ -2,8 +2,9 @@
 
     python -m fraud_batch.write_report --date 2026-11-26
 
-Writes <REPORT_URI>/<date>.html (s3://... or a local folder) and the day's row of fraud_gold.daily_report,
-which Power BI shows on its "Báo cáo ngày" page. A day without data still gets a short report.
+Writes <REPORT_URI>/<date>.html (s3://... or a local folder) and the day's row of fraud_gold.daily_report;
+the dashboard's Batch / Gold tab lists the days from that table and shows the report. A day without data still
+gets a short report.
 """
 import os
 from datetime import datetime, timezone

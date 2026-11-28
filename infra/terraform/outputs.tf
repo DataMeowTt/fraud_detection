@@ -62,7 +62,3 @@ output "batch_glue_databases" {
 output "batch_athena_workgroups" {
   value = { for k, w in aws_athena_workgroup.batch : k => w.name }
 }
-
-output "powerbi_user" {
-  value = aws_iam_user.powerbi.name
-}

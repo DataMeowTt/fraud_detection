@@ -9,6 +9,7 @@ import AlertQueueView from './pages/alerts/AlertQueueView';
 import InvestigationDrawer from './pages/alerts/InvestigationDrawer';
 import AccountRiskView from './pages/accounts/AccountRiskView';
 import ModelHealthView from './pages/model-health/ModelHealthView';
+import BatchView from './pages/batch/BatchView';
 import GeneratorView from './pages/generator/GeneratorView';
 import { useApi } from './api/client';
 import { useAlertChime } from './hooks/useAlertChime';
@@ -21,6 +22,7 @@ const SUBTITLES = {
   queue: 'Alerted and blocked transactions awaiting analyst review.',
   accounts: 'Senders generating the most alerts and money flowing to mule / blacklisted accounts.',
   health: 'XGBoost scores of the ML-scored transactions against the ground-truth labels.',
+  batch: 'Nightly batch output: the Gold marts of a batch day (fraud_gold) and its end-of-day report.',
   generator: 'Start, tune and stop the synthetic transaction stream sent to Kafka.',
 };
 
@@ -89,7 +91,7 @@ export default function App() {
           setAutoRefresh={setAutoRefresh}
           updatedAt={updatedAt}
           simClock={simClock}
-          showControls={activeTab !== 'generator'}
+          showControls={activeTab !== 'generator' && activeTab !== 'batch'}
           refreshMinutes={refreshMinutes}
         />
 
@@ -106,6 +108,7 @@ export default function App() {
           {activeTab === 'queue' && <AlertQueueView {...viewProps} reviews={reviews} onSelect={setSelectedAlert} />}
           {activeTab === 'accounts' && <AccountRiskView {...viewProps} />}
           {activeTab === 'health' && <ModelHealthView {...viewProps} />}
+          {activeTab === 'batch' && <BatchView onUpdated={handleUpdated} />}
           {activeTab === 'generator' && <GeneratorView />}
         </main>
 

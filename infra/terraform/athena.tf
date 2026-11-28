@@ -25,12 +25,11 @@ resource "aws_athena_workgroup" "fraud" {
   }
 }
 
-# Batch Gold (dbt) and Power BI get their own workgroups: dbt scans a whole Silver day per model (up to a
-# few GB on a 24 h benchmark day), Power BI only reads the small Gold marts.
+# Batch Gold (dbt) gets its own workgroup: dbt scans a whole Silver day per model (up to a few GB on a 24 h
+# benchmark day), above the dashboard's per-query cap.
 resource "aws_athena_workgroup" "batch" {
   for_each = {
     dbt = var.athena_dbt_cutoff_gb
-    bi  = var.athena_bi_cutoff_gb
   }
   name          = "${var.project}-${each.key}"
   force_destroy = true

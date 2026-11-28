@@ -11,6 +11,8 @@ fraud.* (Bronze, Iceberg, written by Flink)
   └─ write_report      Spark: s3://<bucket>/reports/daily/D.html + fraud_gold.daily_report
 ```
 
+The dashboard shows the result in its **Batch / Gold** tab (marts as charts, and the HTML report itself).
+
 | Path | |
 |---|---|
 | `fraud_batch/` | Spark jobs (`python -m fraud_batch.<job> --date D`), report logic + template |

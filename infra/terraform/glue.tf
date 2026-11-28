@@ -10,6 +10,6 @@ resource "aws_glue_catalog_database" "fraud" {
 resource "aws_glue_catalog_database" "batch" {
   for_each     = toset(["fraud_silver", "fraud_gold"])
   name         = each.key
-  description  = each.key == "fraud_silver" ? "Cleaned, joined transactions (batch Silver)" : "Marts and daily report for Power BI (batch Gold)"
+  description  = each.key == "fraud_silver" ? "Cleaned, joined transactions (batch Silver)" : "Marts and daily report (batch Gold), shown by the dashboard's Batch / Gold tab"
   location_uri = "s3://${aws_s3_bucket.data.bucket}/warehouse/${each.key}.db"
 }
