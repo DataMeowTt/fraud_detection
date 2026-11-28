@@ -1,13 +1,14 @@
 #!/bin/bash
 # Launch a node from its launch template.
 #   up.sh stack [--hours N] [--on-demand]   default: Spot, 4 h TTL
-#   up.sh batch [--hours N] [--on-demand] [--date YYYY-MM-DD] [--keep]
+#   up.sh batch [--hours N] [--on-demand] [--date YYYY-MM-DD[,YYYY-MM-DD...]] [--keep] [--notify]
 #       runs fraud_daily for --date (default: yesterday, Vietnam time) and powers off when it ends,
-#       unless --keep (then it stays up until its TTL, e.g. to look at Airflow with tunnel.sh airflow)
+#       unless --keep (then it stays up until its TTL, e.g. to look at Airflow with tunnel.sh airflow);
+#       several comma-separated dates run one after the other; --notify emails the outcome (SNS, sns.tf)
 # No inbound port is opened: the generator runs on the stack-node (dashboard), the UIs go through tunnel.sh.
 source "$(dirname "$0")/common.sh"
 
-ROLE="${1:?usage: up.sh <stack|batch> [--hours N] [--on-demand] [--date YYYY-MM-DD] [--keep]}"
+ROLE="${1:?usage: up.sh <stack|batch> [--hours N] [--on-demand] [--date YYYY-MM-DD[,...]] [--keep] [--notify]}"
 shift
 HOURS=4
 SPOT=true
@@ -16,8 +17,9 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --hours) HOURS="$2"; shift 2 ;;
     --on-demand) SPOT=false; shift ;;
-    --date) EXTRA_TAGS="$EXTRA_TAGS,{Key=BatchDate,Value=$2}"; shift 2 ;;
+    --date) EXTRA_TAGS="$EXTRA_TAGS,{Key=BatchDate,Value=${2//,/ }}"; shift 2 ;;   # tag values hold no comma here
     --keep) EXTRA_TAGS="$EXTRA_TAGS,{Key=KeepAlive,Value=true}"; shift ;;
+    --notify) EXTRA_TAGS="$EXTRA_TAGS,{Key=Notify,Value=true}"; shift ;;
     *) echo "unknown option: $1"; exit 1 ;;
   esac
 done

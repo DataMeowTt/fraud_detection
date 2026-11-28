@@ -36,6 +36,11 @@ def history(spark, day) -> list:
     return [r.batch_date for r in rows]
 
 
+def plain(v):
+    """numpy scalars (the report's numbers come from pandas) as Python ones: Spark refuses numpy.float64 for a double."""
+    return v.item() if hasattr(v, "item") else v
+
+
 def save_html(html: str, day) -> str:
     base = os.environ["REPORT_URI"].rstrip("/")
     uri = f"{base}/{day.isoformat()}.html"
@@ -61,7 +66,7 @@ def main() -> None:
     row = {"batch_date": day, "generated_at": datetime.now(timezone.utc), "has_data": ctx["has_data"],
            "headline": ctx["headline"], "highlights": "\n".join(ctx.get("highlights", [])),
            "recommendations": "\n".join(ctx.get("recommendations", [])), "report_uri": uri,
-           **ctx.get("row", {})}
+           **{k: plain(v) for k, v in ctx.get("row", {}).items()}}
     schema = ("batch_date date, generated_at timestamp, has_data boolean, headline string, highlights string, "
               "recommendations string, report_uri string, n_tx long, n_fraud long, recall double, "
               "precision double, fpr double, amount_fraud_blocked long, amount_fraud_leaked long, "
