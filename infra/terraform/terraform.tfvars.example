@@ -6,3 +6,5 @@ budget_emails = ["<you>@example.com"]
 # stack_instance_type = "m7g.2xlarge"
 # default_ttl_hours   = 4
 # budget_limit_usd    = 20
+
+# notify_emails = ["you@example.com"]   # batch outcome email after a Benchmark 6h

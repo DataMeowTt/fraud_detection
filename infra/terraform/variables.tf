@@ -128,3 +128,10 @@ variable "github_repo" {
   default     = "DataMeowTt@169423503/fraud_detection@1302444710"
   description = "Repository allowed to assume the CI/CD role (main branch only), as in the OIDC sub claim"
 }
+
+# Recipients of the email sent when a benchmark's automatic batch run ends (sns.tf)
+variable "notify_emails" {
+  type        = list(string)
+  default     = []
+  description = "Emails subscribed to the batch notification topic (each confirms once)"
+}

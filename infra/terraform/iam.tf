@@ -87,6 +87,18 @@ data "aws_iam_policy_document" "stack" {
     actions   = ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath"]
     resources = [local.ssm_param_arn]
   }
+  # a finished Benchmark 6h starts the batch-node for its day(s) (dashboard/BE/routes/generator.py), like the
+  # nightly schedule does (scheduler.tf)
+  statement {
+    sid       = "LaunchBatchNode"
+    actions   = ["ec2:RunInstances", "ec2:CreateTags", "ec2:DescribeInstances"]
+    resources = ["*"]
+  }
+  statement {
+    sid       = "PassBatchRole"
+    actions   = ["iam:PassRole"]
+    resources = [aws_iam_role.node["batch"].arn]
+  }
 }
 
 # ── batch-node: Bronze compaction + Silver (Spark), Gold (dbt on Athena), daily report ───────────
@@ -129,6 +141,11 @@ data "aws_iam_policy_document" "batch" {
     sid       = "AthenaDbt"
     actions   = local.athena_actions
     resources = [aws_athena_workgroup.batch["dbt"].arn, local.athena_arns[1]]
+  }
+  statement {
+    sid       = "EmailOutcome"
+    actions   = ["sns:Publish"]
+    resources = [aws_sns_topic.notify.arn]
   }
   statement {
     sid       = "AthenaListWorkGroups"

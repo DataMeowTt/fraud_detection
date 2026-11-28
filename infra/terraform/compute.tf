@@ -70,6 +70,7 @@ resource "aws_launch_template" "node" {
     ecr_registry      = local.ecr_registry
     compose_version   = var.compose_version
     default_ttl_hours = var.default_ttl_hours
+    notify_topic_arn  = aws_sns_topic.notify.arn
   }))
 
   tag_specifications {

@@ -42,6 +42,7 @@ WAREHOUSE=s3://${bucket}/warehouse
 ATHENA_WORKGROUP=${athena_workgroup}
 ECR_REGISTRY=${ecr_registry}
 TTL_HOURS=$TTL_HOURS
+NOTIFY_TOPIC_ARN=${notify_topic_arn}
 EOF
 chmod 644 /etc/fraud/instance.env
 

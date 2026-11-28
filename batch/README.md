@@ -13,6 +13,13 @@ fraud.* (Bronze, Iceberg, written by Flink)
 
 The dashboard shows the result in its **Batch / Gold** tab (marts as charts, and the HTML report itself).
 
+**After a Benchmark 6h** (dashboard option, on by default) the stack-node starts a Spot batch-node ~3 min after the
+run finished, tagged `BatchDates` (the real day(s) the run wrote: two when it crossed midnight) and `Notify=true`:
+`deploy/run.sh` runs `fraud_daily` for each day in turn, then `fraud_batch.notify` emails the outcome (state per
+day, headline, KPIs, highlights, recommendations, report and log paths) through the SNS topic `fraud-detection-notify`
+(addresses in `notify_emails`, `terraform.tfvars`; each confirms the AWS subscription email once), and the node
+powers off.
+
 | Path | |
 |---|---|
 | `fraud_batch/` | Spark jobs (`python -m fraud_batch.<job> --date D`), report logic + template |

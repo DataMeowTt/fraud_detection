@@ -19,6 +19,7 @@ x-airflow: &airflow
     BRONZE_DB: ${GLUE_DATABASE}
     ATHENA_DBT_WORKGROUP: ${ATHENA_DBT_WORKGROUP:-fraud-detection-dbt}
     REPORT_URI: s3://${S3_BUCKET}/reports/daily
+    NOTIFY_TOPIC_ARN: ${NOTIFY_TOPIC_ARN:-}   # fraud_batch.notify (run.sh, tag Notify=true)
     SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-44g}
     SPARK_SHUFFLE_PARTITIONS: "200"
   volumes:

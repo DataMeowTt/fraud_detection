@@ -17,6 +17,7 @@ from typing import Literal
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
+import boto3
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
@@ -67,6 +68,7 @@ class RunParams(BaseModel):
     days: float | None = Field(None, gt=0, le=30, description="Simulated days to run; none = until stopped")
     warmup: int = Field(gen.WARMUP_TICKS, ge=0, le=600)
     seed: int = gen.SEED
+    auto_batch: bool = Field(True, description="Benchmark only: when it finishes, run the batch and email the outcome")
 
 
 class TpsChange(BaseModel):
@@ -94,6 +96,7 @@ class Run:
         self.total_ticks = max(1, round(params.days * self.ticks_per_day)) if params.days else None
         self.gen_ms = self.send_ms = None   # last tick: building it / producing it to Kafka
         self.overruns = 0                   # ticks that took more than their 1s budget
+        self.batch = None                   # the batch a finished benchmark starts: see launch_batch
 
     @property
     def active(self) -> bool:
@@ -153,6 +156,7 @@ class Run:
             "gen_ms": self.gen_ms,
             "send_ms": self.send_ms,
             "overruns": self.overruns,
+            "batch": self.batch,
         }
 
 
@@ -167,6 +171,58 @@ def follow(run: Run) -> None:
     code = run.proc.wait()
     with lock:
         run.finish(code)
+        chain = run.params.speed == "benchmark_6h" and run.params.auto_batch and run.state == "FINISHED"
+    if chain:
+        launch_batch(run)
+
+
+# ── A finished Benchmark 6h starts the batch for the day(s) it wrote (batch/deploy/run.sh), which emails the outcome
+# (tag Notify=true) and powers off. Only a run that went to the end: a stopped or failed one doesn't.
+PROJECT = os.getenv("PROJECT", "fraud-detection")
+BATCH_DELAY_S = 180      # Flink commits to Iceberg at each checkpoint (60s): let the last rows land first
+BATCH_TTL_HOURS = 4      # safety net; two batch days of ~35M tx take ~1-2 h
+
+
+def batch_days(run: Run) -> list[str]:
+    """The real days (Vietnam time, the batch's partition) the run wrote: two when it crossed midnight."""
+    first = run.started_at.astimezone(gen.LOCAL_TZ).date()
+    last = run.ended_at.astimezone(gen.LOCAL_TZ).date()
+    return [(first + timedelta(days=i)).isoformat() for i in range((last - first).days + 1)]
+
+
+def launch_batch(run: Run) -> None:
+    days = batch_days(run)
+    starts_at = datetime.now(timezone.utc) + timedelta(seconds=BATCH_DELAY_S)
+    with lock:
+        run.batch = {"state": "WAITING", "days": days, "at": jsonable(starts_at), "instance_id": None, "error": None}
+    threading.Event().wait(BATCH_DELAY_S)
+    try:
+        ec2 = boto3.client("ec2", region_name=os.getenv("AWS_REGION", gen.AWS_REGION))
+        running = ec2.describe_instances(Filters=[
+            {"Name": "tag:Project", "Values": [PROJECT]}, {"Name": "tag:Role", "Values": ["batch"]},
+            {"Name": "instance-state-name", "Values": ["pending", "running"]},
+        ])["Reservations"]
+        if running:
+            busy = running[0]["Instances"][0]["InstanceId"]
+            with lock:
+                run.batch.update(state="SKIPPED", instance_id=busy, error=f"a batch-node is already running ({busy})")
+            return
+        tags = {"Name": f"{PROJECT}-batch", "Project": PROJECT, "Role": "batch", "TTLHours": str(BATCH_TTL_HOURS),
+                "BatchDates": ",".join(days), "Notify": "true", "Trigger": "benchmark"}
+        instance = ec2.run_instances(
+            LaunchTemplate={"LaunchTemplateName": f"{PROJECT}-batch", "Version": "$Latest"}, MinCount=1, MaxCount=1,
+            InstanceMarketOptions={"MarketType": "spot", "SpotOptions": {
+                "SpotInstanceType": "one-time", "InstanceInterruptionBehavior": "terminate"}},
+            TagSpecifications=[{"ResourceType": "instance", "Tags": [{"Key": k, "Value": v} for k, v in tags.items()]}],
+        )["Instances"][0]
+        with lock:
+            run.batch.update(state="LAUNCHED", instance_id=instance["InstanceId"], at=jsonable(datetime.now(timezone.utc)))
+            run.log.append(f"[batch] started {instance['InstanceId']} for {', '.join(days)}: "
+                           f"it emails the outcome and powers off")
+    except Exception as e:  # no permission, no Spot capacity, ...: shown in the dashboard
+        with lock:
+            run.batch.update(state="FAILED", error=str(e)[:300])
+            run.log.append(f"[batch] could not start the batch-node: {str(e)[:200]}")
 
 
 def next_midnight(t: datetime) -> date:

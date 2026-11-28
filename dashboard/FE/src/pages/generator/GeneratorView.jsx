@@ -94,6 +94,7 @@ function RunForm({ status, disabled }) {
   const { defaults, default_start: defaultStart, earliest_start: earliest, speeds = {}, node_ends_at: nodeEndsAt } = status;
   const [form, setForm] = useState({
     speed: 'demo',
+    auto_batch: true,
     start_date: '',
     mode: 'curve',
     min_tps: String(defaults.min_tps),
@@ -131,6 +132,7 @@ function RunForm({ status, disabled }) {
     try {
       await postJson('/generator/start', {
         speed: form.speed,
+        auto_batch: form.auto_batch,
         start_date: form.start_date || null,
         min_tps: Number(form.min_tps),
         max_tps: Number(form.max_tps),
@@ -230,6 +232,24 @@ function RunForm({ status, disabled }) {
 
           <Estimate speed={speed} form={form} fraud={fraud} nodeEndsAt={nodeEndsAt} />
 
+          {form.speed === 'benchmark_6h' && (
+            <label className="flex items-start gap-2 text-body-sm">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={form.auto_batch}
+                onChange={(e) => setForm((f) => ({ ...f, auto_batch: e.target.checked }))}
+              />
+              <span>
+                When the run finishes: start the batch for its day(s), then email the outcome
+                <span className="block text-caption normal-case opacity-70">
+                  A Spot batch-node starts ~3 min after the end (Flink commits its last rows first), runs fraud_daily, emails
+                  the report summary and powers off. Not after Stop. Results: tab Batch / Gold.
+                </span>
+              </span>
+            </label>
+          )}
+
           <button
             type="submit"
             className="flex items-center space-x-1.5 px-4 py-2 rounded-pill bg-figma-primary text-figma-onPrimary text-body-sm font-bold disabled:opacity-40"
@@ -295,6 +315,19 @@ function LiveControls({ run }) {
   );
 }
 
+// the batch a finished benchmark starts (routes/generator.py launch_batch)
+function BatchChain({ batch }) {
+  const days = batch.days.join(', ');
+  const text = {
+    WAITING: `Batch for ${days} starts at ${fmtTime(batch.at)} (Flink commits its last rows first)`,
+    LAUNCHED: `Batch for ${days} running on ${batch.instance_id} since ${fmtTime(batch.at)}: it emails the outcome and powers off`,
+    SKIPPED: `Batch not started: ${batch.error}`,
+    FAILED: `Batch could not start: ${batch.error}`,
+  }[batch.state];
+  const tone = { WAITING: 'bg-figma-surfaceSoft', LAUNCHED: 'bg-figma-blockMint', SKIPPED: 'bg-figma-blockCream', FAILED: 'bg-figma-blockPink' }[batch.state];
+  return <div className={`rounded-md px-3 py-2 text-caption normal-case font-mono ${tone}`}>{text}</div>;
+}
+
 // progress of a run with a set length (1 tick = 1 real second), and how the generator keeps up with its 1s budget
 function Progress({ run }) {
   const share = Math.min(1, run.ticks / run.total_ticks);
@@ -351,6 +384,7 @@ function RunStatus({ run }) {
           {' · '}fraud × {run.params.fraud_scale} · seed {run.params.seed}
           {run.params.days ? ` · ${run.params.days} days` : ' · until stopped'}
         </div>
+        {run.batch && <BatchChain batch={run.batch} />}
         {run.active && <LiveControls run={run} />}
       </div>
     </Card>
