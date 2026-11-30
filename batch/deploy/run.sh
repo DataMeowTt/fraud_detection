@@ -1,8 +1,9 @@
 #!/bin/bash
 # Trigger fraud_daily for each batch day, one after the other, wait for them, upload the Airflow logs to S3, then
 # power off (shutdown = terminate for this launch template).
-#   batch days: instance tag BatchDates (YYYY-MM-DD,YYYY-MM-DD: set when a benchmark starts the node, a run that
-#               crossed midnight touches two days), else tag BatchDate, else yesterday in Vietnam time
+#   batch days: instance tag BatchDates (YYYY-MM-DD,YYYY-MM-DD), else tag BatchDate, else yesterday in Vietnam time
+#   tag BatchUntil (ISO timestamp): extend the day past midnight up to it (a benchmark run that crossed midnight is
+#               still one batch day)
 #   tag Notify=true: email the outcome when done (fraud_batch.notify, SNS topic NOTIFY_TOPIC_ARN)
 #   tag KeepAlive=true: leave the node running afterwards (it still terminates at its TTL)
 set -uo pipefail
@@ -14,6 +15,7 @@ IMDS=http://169.254.169.254/latest
 TOKEN=$(curl -sX PUT "$IMDS/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 600")
 tag() { curl -sf -H "X-aws-ec2-metadata-token: $TOKEN" "$IMDS/meta-data/tags/instance/$1"; }
 DAYS="$(tag BatchDates || tag BatchDate || TZ=Asia/Ho_Chi_Minh date -d yesterday +%F)"
+UNTIL="$(tag BatchUntil || echo "")"
 KEEP="$(tag KeepAlive || echo false)"
 NOTIFY="$(tag Notify || echo false)"
 OUTCOMES=()   # day=state, for the email
@@ -41,7 +43,7 @@ done
 FAILED=0
 for DAY in ${DAYS//,/ }; do
   RUN_ID="batch__${DAY}__$(date -u +%Y%m%dT%H%M%S)"
-  if ! airflow dags trigger fraud_daily --run-id "$RUN_ID" --conf "{\"batch_date\": \"$DAY\"}"; then
+  if ! airflow dags trigger fraud_daily --run-id "$RUN_ID" --conf "{\"batch_date\": \"$DAY\", \"until\": \"$UNTIL\"}"; then
     OUTCOMES+=("$DAY=not_triggered"); FAILED=1; continue
   fi
   echo "triggered $RUN_ID"

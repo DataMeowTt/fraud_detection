@@ -180,14 +180,17 @@ def follow(run: Run) -> None:
 # (tag Notify=true) and powers off. Only a run that went to the end: a stopped or failed one doesn't.
 PROJECT = os.getenv("PROJECT", "fraud-detection")
 BATCH_DELAY_S = 180      # Flink commits to Iceberg at each checkpoint (60s): let the last rows land first
-BATCH_TTL_HOURS = 4      # safety net; two batch days of ~35M tx take ~1-2 h
+BATCH_TTL_HOURS = 4      # safety net; one batch day of ~35M tx takes ~1 h
 
 
 def batch_days(run: Run) -> list[str]:
-    """The real days (Vietnam time, the batch's partition) the run wrote: two when it crossed midnight."""
-    first = run.started_at.astimezone(gen.LOCAL_TZ).date()
-    last = run.ended_at.astimezone(gen.LOCAL_TZ).date()
-    return [(first + timedelta(days=i)).isoformat() for i in range((last - first).days + 1)]
+    """One batch day: the real day (Vietnam time) the run started; a run that crossed midnight extends it (BatchUntil)."""
+    return [run.started_at.astimezone(gen.LOCAL_TZ).date().isoformat()]
+
+
+def batch_until(run: Run) -> str:
+    """End of the batch day's window: the run's end plus a margin (nothing after it is the run's)."""
+    return (run.ended_at + timedelta(minutes=1)).replace(microsecond=0).isoformat()
 
 
 def launch_batch(run: Run) -> None:
@@ -208,7 +211,7 @@ def launch_batch(run: Run) -> None:
                 run.batch.update(state="SKIPPED", instance_id=busy, error=f"a batch-node is already running ({busy})")
             return
         tags = {"Name": f"{PROJECT}-batch", "Project": PROJECT, "Role": "batch", "TTLHours": str(BATCH_TTL_HOURS),
-                "BatchDates": ",".join(days), "Notify": "true", "Trigger": "benchmark"}
+                "BatchDate": days[0], "BatchUntil": batch_until(run), "Notify": "true", "Trigger": "benchmark"}
         instance = ec2.run_instances(
             LaunchTemplate={"LaunchTemplateName": f"{PROJECT}-batch", "Version": "$Latest"}, MinCount=1, MaxCount=1,
             InstanceMarketOptions={"MarketType": "spot", "SpotOptions": {

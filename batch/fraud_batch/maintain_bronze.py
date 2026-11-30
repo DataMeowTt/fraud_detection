@@ -5,9 +5,9 @@ then expire old snapshots. Fewer files = less work for Athena (dashboard, Grafan
 
 Safe while Flink is writing: compaction only rewrites existing files, and Flink only appends.
 """
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
-from fraud_batch.common import BRONZE, CATALOG, day_window, parse_day, spark_session, ts_literal
+from fraud_batch.common import BRONZE, CATALOG, day_window, parse_args, spark_session, ts_literal
 
 # table -> time column its partitions are derived from
 TABLES = {
@@ -21,8 +21,9 @@ KEEP_LAST_SNAPSHOTS = 10
 
 
 def main() -> None:
-    day = parse_day()
-    start, end = day_window(day)
+    args = parse_args()
+    day = date.fromisoformat(args.date)
+    start, end = day_window(day, args.until)
     expire_before = datetime.now(timezone.utc) - timedelta(days=KEEP_SNAPSHOTS_DAYS)
     spark = spark_session("maintain_bronze")
     for name, column in TABLES.items():

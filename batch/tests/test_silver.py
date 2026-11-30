@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -72,3 +72,10 @@ def test_day_without_data_exits_no_data(spark, bronze, monkeypatch):
     with pytest.raises(SystemExit) as e:
         run(build_silver, date(2026, 1, 1), monkeypatch)
     assert e.value.code == NO_DATA_EXIT
+
+
+def test_until_extends_the_day_past_midnight_only():
+    start, end = day_window(DAY)
+    assert end - start == timedelta(days=1)
+    assert day_window(DAY, "2026-11-26T18:31:00+00:00") == (start, datetime(2026, 11, 26, 18, 31, tzinfo=timezone.utc))
+    assert day_window(DAY, "2026-11-26T10:00:00+00:00") == (start, end)  # a run that ended before midnight

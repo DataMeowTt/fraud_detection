@@ -1,6 +1,7 @@
 """Shared by the Spark jobs: Spark session on the Iceberg catalog, table names, the batch-day window.
 
-A batch day D is a real calendar day in Vietnam time: produced_at in [D 00:00 +07, D+1 00:00 +07).
+A batch day D is a real calendar day in Vietnam time: produced_at in [D 00:00 +07, D+1 00:00 +07), or up to --until
+when that is later (a benchmark run that crossed midnight is one batch day).
 Business aggregates use the simulated clock (event_timestamp) instead; see build_silver.
 """
 import argparse
@@ -25,20 +26,28 @@ def table(db: str, name: str) -> str:
     return f"{CATALOG}.{db}.{name}"
 
 
-def day_window(day: date) -> tuple[datetime, datetime]:
-    """[start, end) of batch day `day` in UTC."""
+def day_window(day: date, until: str = "") -> tuple[datetime, datetime]:
+    """[start, end) of batch day `day` in UTC; `until` (ISO timestamp with offset) extends the end past midnight."""
     start = datetime.combine(day, time(0), VN).astimezone(timezone.utc)
-    return start, start + timedelta(days=1)
+    end = start + timedelta(days=1)
+    if until:
+        end = max(end, datetime.fromisoformat(until).astimezone(timezone.utc))
+    return start, end
 
 
 def ts_literal(ts: datetime) -> str:
     return f"TIMESTAMP '{ts.astimezone(timezone.utc):%Y-%m-%d %H:%M:%S}'"
 
 
-def parse_day(argv=None) -> date:
+def parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--date", required=True, help="batch day (Vietnam time), YYYY-MM-DD")
-    return date.fromisoformat(parser.parse_args(argv).date)
+    parser.add_argument("--until", default="", help="end of the window when past the day's midnight (ISO timestamp)")
+    return parser.parse_args(argv)
+
+
+def parse_day(argv=None) -> date:
+    return date.fromisoformat(parse_args(argv).date)
 
 
 def spark_session(app: str) -> SparkSession:

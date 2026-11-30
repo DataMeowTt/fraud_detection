@@ -9,11 +9,12 @@ from airflow.providers.standard.operators.bash import BashOperator
 from airflow.sdk import DAG, Param
 
 DAY = "{{ params.batch_date }}"
+UNTIL = "{{ params.until }}"
 NO_DATA_EXIT = 99  # fraud_batch.common.NO_DATA_EXIT
 
 
 def spark_job(module: str, **kwargs) -> BashOperator:
-    return BashOperator(task_id=module, bash_command=f"python -m fraud_batch.{module} --date {DAY}", **kwargs)
+    return BashOperator(task_id=module, bash_command=f"python -m fraud_batch.{module} --date {DAY} --until '{UNTIL}'", **kwargs)
 
 
 with DAG(
@@ -22,7 +23,8 @@ with DAG(
     start_date=datetime(2026, 11, 1),
     catchup=False,
     max_active_runs=1,
-    params={"batch_date": Param(type="string", format="date", description="batch day (Vietnam time)")},
+    params={"batch_date": Param(type="string", format="date", description="batch day (Vietnam time)"),
+            "until": Param("", type="string", description="extend the day past midnight to this ISO timestamp")},
     default_args={"retries": 1, "retry_delay": timedelta(minutes=5)},
     tags=["fraud", "batch"],
 ) as dag:

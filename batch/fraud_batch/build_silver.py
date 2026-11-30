@@ -11,12 +11,13 @@ quality_checks data quality results; an ERROR check that fails makes the job fai
 Exits with NO_DATA_EXIT when the day has no raw transactions.
 """
 import sys
+from datetime import date
 
 from pyspark.sql import DataFrame, SparkSession, Window
 from pyspark.sql import functions as F
 
 from fraud_batch.common import (
-    BRONZE, NO_DATA_EXIT, SILVER, VN_ZONE, day_window, parse_day, spark_session, table, write_day,
+    BRONZE, NO_DATA_EXIT, SILVER, VN_ZONE, day_window, parse_args, spark_session, table, write_day,
 )
 from fraud_batch.domain import CITY_COORDS, FEATURES, INTENDED_LAYER, MCC_GROUP
 
@@ -155,8 +156,9 @@ def quality_checks(spark: SparkSession, batch_date, raw, decisions, tx: DataFram
 
 
 def main() -> None:
-    day = parse_day()
-    start, end = day_window(day)
+    args = parse_args()
+    day = date.fromisoformat(args.date)
+    start, end = day_window(day, args.until)
     spark = spark_session("build_silver")
     in_day = (F.col("produced_at") >= F.lit(start)) & (F.col("produced_at") < F.lit(end))
 
