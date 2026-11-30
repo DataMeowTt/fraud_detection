@@ -10,6 +10,15 @@ from src.settings import AWS_REGION, GLUE_DATABASE, S3_BUCKET
 
 ACCOUNTS_KEY = "seed/accounts.parquet"
 
+
+def bucket() -> str:
+    """S3_BUCKET (set on the nodes), else the data bucket of the account the AWS profile is in (Terraform names it
+    fraud-detection-<account id>), so the laptop tools follow the profile to another account."""
+    if S3_BUCKET:
+        return S3_BUCKET
+    account = boto3.client("sts", region_name=AWS_REGION).get_caller_identity()["Account"]
+    return f"fraud-detection-{account}"
+
 # same columns, types and nullability as fraud.accounts (infra/iceberg/create_tables.py)
 ACCOUNTS_SCHEMA = pa.schema([
     pa.field("account_id", pa.string(), nullable=False),
@@ -36,8 +45,8 @@ def write_accounts(table: pa.Table) -> None:
     buffer = io.BytesIO()
     pq.write_table(table, buffer, compression="zstd")
     boto3.client("s3", region_name=AWS_REGION).put_object(
-        Bucket=S3_BUCKET, Key=ACCOUNTS_KEY, Body=buffer.getvalue())
-    print(f"[pool] wrote s3://{S3_BUCKET}/{ACCOUNTS_KEY}")
+        Bucket=bucket(), Key=ACCOUNTS_KEY, Body=buffer.getvalue())
+    print(f"[pool] wrote s3://{bucket()}/{ACCOUNTS_KEY}")
 
     from pyiceberg.catalog import load_catalog  # only needed when seeding
 
@@ -50,7 +59,7 @@ def read_accounts(limit: int) -> list[dict]:
     """The first `limit` accounts of the seed (it is in id order: ACC_00000, ACC_00001, ...)."""
     s3 = boto3.client("s3", region_name=AWS_REGION)
     try:
-        body = s3.get_object(Bucket=S3_BUCKET, Key=ACCOUNTS_KEY)["Body"].read()
+        body = s3.get_object(Bucket=bucket(), Key=ACCOUNTS_KEY)["Body"].read()
     except s3.exceptions.NoSuchKey:
         return []
     return first_rows(pq.ParquetFile(io.BytesIO(body)), limit)

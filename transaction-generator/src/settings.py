@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 KAFKA_BOOTSTRAP_SERVERS = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9094")
 FLINK_URL               = os.getenv("FLINK_URL", "http://localhost:8081")
 AWS_REGION              = os.getenv("AWS_REGION", "ap-southeast-1")
-S3_BUCKET               = os.getenv("S3_BUCKET", "fraud-detection-178735647078")
+S3_BUCKET               = os.getenv("S3_BUCKET")  # unset (laptop): fraud-detection-<account id>, see infra/lake.py
 GLUE_DATABASE           = os.getenv("GLUE_DATABASE", "fraud")
 ATHENA_WORKGROUP        = os.getenv("ATHENA_WORKGROUP", "fraud-detection")
 
