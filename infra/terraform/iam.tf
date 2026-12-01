@@ -46,6 +46,11 @@ data "aws_iam_policy_document" "stack" {
     ]
   }
   statement {
+    sid       = "PrometheusSnapshots" # a finished benchmark's metrics (dashboard-be), restored by prom-restore.sh
+    actions   = ["s3:GetObject", "s3:PutObject", "s3:AbortMultipartUpload"]
+    resources = ["${local.bucket_arn}/prometheus/*"]
+  }
+  statement {
     sid       = "AthenaQueries"
     actions   = local.athena_actions
     resources = local.athena_arns

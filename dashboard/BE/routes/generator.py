@@ -10,6 +10,8 @@ import re
 import signal
 import subprocess
 import sys
+import tarfile
+import tempfile
 import threading
 import urllib.request
 from collections import deque
@@ -171,9 +173,38 @@ def follow(run: Run) -> None:
     code = run.proc.wait()
     with lock:
         run.finish(code)
-        chain = run.params.speed == "benchmark_6h" and run.params.auto_batch and run.state == "FINISHED"
+        benchmark = run.params.speed == "benchmark_6h"
+        chain = benchmark and run.params.auto_batch and run.state == "FINISHED"
+    if benchmark:  # finished or stopped: its metrics are worth keeping either way
+        threading.Thread(target=snapshot_prometheus, args=(run,), daemon=True).start()
     if chain:
         launch_batch(run)
+
+
+# ── A benchmark's Prometheus metrics live on the stack-node's disk, which goes when the node terminates: when it ends,
+# snapshot the TSDB and upload it to s3://<bucket>/prometheus/<run start>.tar.gz (infra/scripts/prom-restore.sh loads
+# it into the Prometheus of a later stack-node, for Grafana).
+PROMETHEUS_URL = os.getenv("PROMETHEUS_URL", "http://prometheus:9090")
+PROMETHEUS_DATA = Path("/prometheus-data")   # the prometheus-data volume, read-only (docker-compose.yml)
+SNAPSHOT_DELAY_S = 30                         # a few more scrapes (every 5s) after the generator's last tick
+
+
+def snapshot_prometheus(run: Run) -> None:
+    threading.Event().wait(SNAPSHOT_DELAY_S)
+    try:
+        req = urllib.request.Request(f"{PROMETHEUS_URL}/api/v1/admin/tsdb/snapshot", method="POST")
+        name = json.load(urllib.request.urlopen(req, timeout=120))["data"]["name"]
+        key = f"prometheus/{run.started_at:%Y%m%dT%H%M%SZ}.tar.gz"
+        with tempfile.NamedTemporaryFile(suffix=".tar.gz") as archive:
+            with tarfile.open(archive.name, "w:gz") as tar:
+                tar.add(PROMETHEUS_DATA / "snapshots" / name, arcname=".")
+            boto3.client("s3", region_name=os.getenv("AWS_REGION", gen.AWS_REGION)).upload_file(
+                archive.name, os.environ["S3_BUCKET"], key)
+        message = f"[prometheus] metrics saved to s3://{os.environ['S3_BUCKET']}/{key} (infra/scripts/prom-restore.sh)"
+    except Exception as e:  # no admin API, no permission, ...: the run itself is fine
+        message = f"[prometheus] could not save the metrics: {str(e)[:200]}"
+    with lock:
+        run.log.append(message)
 
 
 # ── A finished Benchmark 6h starts the batch for the day(s) it wrote (batch/deploy/run.sh), which emails the outcome
