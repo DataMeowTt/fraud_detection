@@ -252,3 +252,9 @@ resource "aws_iam_role_policy" "local" {
   role   = aws_iam_role.local.id
   policy = data.aws_iam_policy_document.local.json
 }
+
+# EC2 creates this role on an account's first Spot launch, which needs iam:CreateServiceLinkedRole: the stack-node
+# (a finished benchmark starts a Spot batch-node) doesn't have it, so a fresh account gets it here.
+resource "aws_iam_service_linked_role" "spot" {
+  aws_service_name = "spot.amazonaws.com"
+}
