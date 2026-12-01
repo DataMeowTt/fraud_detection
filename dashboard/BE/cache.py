@@ -2,11 +2,11 @@ import functools
 import threading
 import time
 
-TTL_SECONDS = 60
+TTL_SECONDS = 300
 
 
 def ttl_cache(fn):
-    """Caches a route's result for TTL_SECONDS per argument set: every open dashboard refreshes every minute,
+    """Caches a route's result for TTL_SECONDS per argument set: the charts refresh every minute (5 in a benchmark),
     and each response costs several Athena queries."""
     store: dict = {}
     lock = threading.Lock()

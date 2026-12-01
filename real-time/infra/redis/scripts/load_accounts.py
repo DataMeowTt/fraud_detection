@@ -1,6 +1,8 @@
 """Load the ML account profile from s3://$S3_BUCKET/seed/accounts.parquet into Redis (the ML layer's feature store).
 
-    account:<account_id>  (hash)  persona, familiar_account (comma-separated ids), avg_amount_24h / 7d / 30d
+    account:<account_id>  (hash)  persona, familiar_account (comma-separated ids), avg_amount_24h / 7d / 30d, and for
+                                  the dashboard's transaction detail: kyc_level, kyc_status, account_age, home_lat,
+                                  home_lon, home_ip_prefix ("" for null)
     accounts:meta         (hash)  loaded_at, count
 
 A full reload: old account:* keys are deleted first. Credentials: the instance role.
@@ -53,7 +55,8 @@ def main() -> None:
     # the seed has 3M accounts (benchmark pool): read and send it a batch at a time
     print(f"[Redis Init] Loading {expected:,} accounts...")
     started = time.monotonic()
-    columns = ["account_id", "persona", "familiar_account", "avg_amount_24h", "avg_amount_7d", "avg_amount_30d"]
+    columns = ["account_id", "persona", "familiar_account", "avg_amount_24h", "avg_amount_7d", "avg_amount_30d",
+               "kyc_level", "kyc_status", "account_age", "home_lat", "home_lon", "home_ip_prefix"]
     for batch in seed.iter_batches(batch_size=BATCH * 10, columns=columns):
         pipe = r.pipeline(transaction=False)
         for a in batch.to_pylist():
@@ -63,6 +66,8 @@ def main() -> None:
                 "avg_amount_24h": a["avg_amount_24h"],
                 "avg_amount_7d": a["avg_amount_7d"],
                 "avg_amount_30d": a["avg_amount_30d"],
+                **{k: "" if a[k] is None else a[k]
+                   for k in ("kyc_level", "kyc_status", "account_age", "home_lat", "home_lon", "home_ip_prefix")},
             })
         pipe.execute()
 

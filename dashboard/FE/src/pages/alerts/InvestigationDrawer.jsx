@@ -64,8 +64,11 @@ function AccountPanel({ title, account, id, unmasked }) {
 }
 
 export default function InvestigationDrawer({ alert, review, onClose, onReview, onLogAudit }) {
-  // produced_at lets the API read only the hour partition holding the transaction
-  const { data, error } = useApi(`/transactions/${alert.tx_id}`, { produced_at: alert.produced_at });
+  // produced_at narrows the files Athena reads; with the rest the API runs its three lookups at once
+  const { data, error } = useApi(`/transactions/${alert.tx_id}`, {
+    produced_at: alert.produced_at, event_time: alert.event_time,
+    source: alert.source_account_id, target: alert.target_account_id,
+  });
   const [unmasked, setUnmasked] = useState(false);
 
   const togglePii = () => {

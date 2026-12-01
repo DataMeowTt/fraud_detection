@@ -148,7 +148,9 @@ export default function IntelligenceView({ windowMinutes, refreshMs, onUpdated }
                     <tr key={p.pattern}>
                       <td className="py-1.5 font-sans">{p.label}</td>
                       <td className="text-right">{fmtNum(p.total)}</td>
-                      <td className={`text-right font-bold ${p.missed ? 'text-figma-accentMagenta' : 'text-figma-success'}`}>{pct(p.caught, p.total)}%</td>
+                      <td className={`text-right font-bold ${p.missed ? 'text-figma-accentMagenta' : 'text-figma-success'}`}>{/* never rounded up to 100.0% while some fraud got through */}
+                        {p.missed ? Math.min(Number(pct(p.caught, p.total)), 99.9).toFixed(1) : pct(p.caught, p.total)}%
+                        {p.missed > 0 && <span className="font-normal opacity-70"> ({fmtNum(p.missed)} missed)</span>}</td>
                       <td className="text-right">{p.missed_amount ? fmtVnd(p.missed_amount) : '—'}</td>
                     </tr>
                   ))}

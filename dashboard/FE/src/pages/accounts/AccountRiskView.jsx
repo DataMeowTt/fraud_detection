@@ -39,6 +39,7 @@ export default function AccountRiskView({ windowMinutes, refreshMs, onUpdated })
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
         <Card title="Top Flagged Senders" icon={UserX} subtitle="Accounts whose outgoing transfers were alerted or blocked most often — candidates for account freeze or KYC refresh.">
           {sources.length === 0 ? <Empty /> : (
+            <div className="overflow-x-auto">
             <table className="w-full text-left text-body-sm">
               <thead className="bg-figma-surfaceSoft uppercase tracking-wider border-b border-figma-hairline text-caption font-mono">
                 <tr><Th>Account</Th><Th right>Flagged</Th><Th right>Amount</Th><Th>Detectors</Th><Th>Profile</Th><Th right>Last (sim)</Th></tr>
@@ -47,15 +48,17 @@ export default function AccountRiskView({ windowMinutes, refreshMs, onUpdated })
                 {sources.map((s) => (
                   <tr key={s.account_id} className="hover:bg-figma-surfaceSoft">
                     <td className="py-2 px-3 font-bold whitespace-nowrap">{maskAccount(s.account_id)}</td>
-                    <td className="py-2 px-3 text-right">{fmtNum(s.flagged)} <span className="text-caption">({fmtNum(s.blocked)} blk)</span></td>
+                    <td className="py-2 px-3 text-right whitespace-nowrap">{fmtNum(s.flagged)} <span className="text-caption">({fmtNum(s.blocked)} blk)</span></td>
                     <td className="py-2 px-3 text-right whitespace-nowrap">{fmtVnd(s.flagged_amount)}</td>
-                    <td className="py-2 px-3 text-caption">{s.detectors.map((d) => d.split(' · ')[1]).join(', ')}</td>
+                    {/* 'CEP · X' / 'RULE · X' -> X; a label without a prefix (ML/AI) as is */}
+                    <td className="py-2 px-3 text-caption">{s.detectors.map((d) => d.split(' · ').pop()).join(', ')}</td>
                     <td className="py-2 px-3 text-caption whitespace-nowrap">{s.persona || '—'} · {s.kyc_status || '—'}</td>
                     <td className="py-2 px-3 text-right text-caption whitespace-nowrap">{fmtSim(s.last_flagged)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            </div>
           )}
         </Card>
 
