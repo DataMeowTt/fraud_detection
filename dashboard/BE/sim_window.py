@@ -15,7 +15,9 @@ NICE_BUCKETS = [60, 300, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 1728
 RUN_GAP = timedelta(hours=6)
 
 DEFAULT_MINUTES = 7 * 24 * 60
-# at most 7 simulated days (~7 real minutes of data): bigger windows scan too much in Athena
+# at most 7 simulated days (~7 real minutes of data at demo speed) and at most REAL_WINDOW of real time (a Benchmark 6h
+# day is 6 real hours, ~35M rows): bigger windows scan too much in Athena
+REAL_WINDOW = timedelta(minutes=30)
 WINDOW = Query(DEFAULT_MINUTES, ge=1, le=DEFAULT_MINUTES,
                description="Simulated minutes back from the latest event")
 
@@ -41,7 +43,9 @@ def sim_window(minutes: int, buckets: int = 60) -> dict:
                 "bucket": 60, "empty": True, "span": 0, "run_first": epoch}
     run = current_run(files)
     first, last = min(f.event_min for f in run), max(f.event_max for f in run)
-    start = max(first, last - timedelta(minutes=minutes))
+    real_last = max(f.produced_max for f in run)
+    recent = min(f.event_min for f in run if f.produced_max >= real_last - REAL_WINDOW)
+    start = max(first, last - timedelta(minutes=minutes), recent)
     span = max((last - start).total_seconds(), 60)
     bucket = next((b for b in NICE_BUCKETS if b >= span / buckets), NICE_BUCKETS[-1])
     return {"sim_from": start, "sim_to": last, "bucket": bucket, "empty": False, "span": span, "run_first": first,

@@ -13,13 +13,17 @@ from pyathena.error import Error as AthenaError
 AWS_REGION = os.getenv("AWS_REGION", "ap-southeast-1")
 ATHENA_WORKGROUP = os.getenv("ATHENA_WORKGROUP", "fraud-detection")
 DB = os.getenv("GLUE_DATABASE", "fraud")
+# Athena returns the stored result of an identical query run in the last RESULT_REUSE_MINUTES instead of scanning
+# again; a query's text names its window, and the window moves as soon as new data lands, so a reuse is never stale.
+RESULT_REUSE_MINUTES = 60
 
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S.%f"  # UTC, the format the FE parses (lib/format.js)
 
 
 @cache
 def connection():
-    return connect(work_group=ATHENA_WORKGROUP, region_name=AWS_REGION, schema_name=DB)
+    return connect(work_group=ATHENA_WORKGROUP, region_name=AWS_REGION, schema_name=DB,
+                   result_reuse_enable=True, result_reuse_minutes=RESULT_REUSE_MINUTES)
 
 
 def utc(dt: datetime) -> datetime:
