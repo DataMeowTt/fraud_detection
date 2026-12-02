@@ -23,6 +23,9 @@ from fraud_batch.domain import CITY_COORDS, FEATURES, INTENDED_LAYER, MCC_GROUP
 
 NO_DECISION_MAX_RATE = 0.001
 FEATURE_NULL_MAX_RATE = 0.2
+# features that are null by design outside P2P transfers (a merchant always receives a lot: the count says nothing):
+# their null rate is measured on P2P transactions only
+P2P_ONLY_FEATURES = {"target_receiving_3h"}
 
 
 def mapping(values: dict, column):
@@ -136,7 +139,12 @@ def quality_checks(spark: SparkSession, batch_date, raw, decisions, tx: DataFram
     scored = tx.filter("decided_by = 'ML'").select("tx_id")
     enriched_not_ml = feats.select("tx_id").subtract(scored).count()
     n_feats = feats.count()
-    null_rates = feats.agg(*[F.count_if(F.col(f).isNull()).alias(f) for f in FEATURES]).first() if n_feats else None
+    p2p = F.col("is_p2p") == 1
+    null_rates = feats.agg(
+        *[F.count_if(F.col(f).isNull() & p2p if f in P2P_ONLY_FEATURES else F.col(f).isNull()).alias(f)
+          for f in FEATURES],
+        F.count_if(p2p).alias("n_p2p"),
+    ).first() if n_feats else None
 
     rows = [
         ("raw_duplicates", "INFO", raw_dups, None),
@@ -147,7 +155,8 @@ def quality_checks(spark: SparkSession, batch_date, raw, decisions, tx: DataFram
         ("enriched_without_ml_decision", "WARN", enriched_not_ml, 0.0),
     ]
     for f in FEATURES:
-        rate = null_rates[f] / n_feats if n_feats else 0.0
+        n = (null_rates.n_p2p if f in P2P_ONLY_FEATURES else n_feats) if n_feats else 0
+        rate = null_rates[f] / n if n else 0.0
         rows.append((f"feature_null_rate:{f}", "WARN", rate, FEATURE_NULL_MAX_RATE))
     data = [(name, level, float(value), threshold, threshold is None or float(value) <= threshold)
             for name, level, value, threshold in rows]

@@ -104,10 +104,11 @@ function Quality({ rows }) {
         <tbody>
           {checks.map((r) => (
             <tr key={r.name} className="border-b border-figma-hairlineSoft">
-              <td className="py-1.5 font-mono text-caption normal-case">{r.name}</td>
-              <td className="py-1.5 text-caption">{r.level}</td>
-              <td className="py-1.5 font-mono text-caption text-right">{r.value?.toPrecision(3)} / {r.threshold ?? '–'}</td>
-              <td className="py-1.5 text-right">
+              {/* long check names wrap at any character instead of running into the next column */}
+              <td className="py-1.5 pr-3 font-mono text-caption normal-case break-all">{r.name}</td>
+              <td className="py-1.5 pr-3 text-caption">{r.level}</td>
+              <td className="py-1.5 pr-3 font-mono text-caption text-right whitespace-nowrap">{r.value?.toPrecision(3)} / {r.threshold ?? '–'}</td>
+              <td className="py-1.5 text-right whitespace-nowrap">
                 <span className={`px-2 py-0.5 rounded-pill text-caption font-bold ${r.passed ? 'bg-figma-blockMint text-figma-success' : 'bg-figma-blockPink'}`}>
                   {r.passed ? 'PASS' : 'FAIL'}
                 </span>
@@ -116,8 +117,8 @@ function Quality({ rows }) {
           ))}
           {dlq.map((r) => (
             <tr key={r.name} className="border-b border-figma-hairlineSoft">
-              <td className="py-1.5 font-mono text-caption normal-case" colSpan={2}>DLQ · {r.name}</td>
-              <td className="py-1.5 font-mono text-caption text-right" colSpan={2}>{fmtNum(r.value)} records</td>
+              <td className="py-1.5 pr-3 font-mono text-caption normal-case break-all" colSpan={2}>DLQ · {r.name}</td>
+              <td className="py-1.5 font-mono text-caption text-right whitespace-nowrap" colSpan={2}>{fmtNum(r.value)} records</td>
             </tr>
           ))}
         </tbody>

@@ -68,8 +68,10 @@ def transactions(day_start_utc: datetime, n: int = 3000, seed: int = 7, n_accoun
             continue  # lost decision: raw without decision
         dec.append((tx_id, src, target, amount, rule, cep, score, event, produced, decided, decision, kafka_at))
         if reaches_ml:
-            enr.append((tx_id, produced, *[rng.random() if f != "tx_count_1h" or rng.random() > .3 else None
-                                           for f in FEATURES], score))
+            # tx_count_1h: ~30% missing; target_receiving_3h: null outside P2P, as in Flink
+            values = {f: rng.random() if f != "tx_count_1h" or rng.random() > .3 else None for f in FEATURES}
+            values.update(is_p2p=float(p2p), target_receiving_3h=rng.random() if p2p else None)
+            enr.append((tx_id, produced, *[values[f] for f in FEATURES], score))
     return raw, dec, enr
 
 

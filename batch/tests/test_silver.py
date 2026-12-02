@@ -60,6 +60,8 @@ def test_silver_matches_ground_truth(spark, bronze, monkeypatch):
     checks = silver(spark, "quality_checks").toPandas().set_index("check_name")
     assert checks.loc["decision_duplicates", "value"] == 5
     assert not checks.loc["feature_null_rate:tx_count_1h", "passed"]   # ~30% missing in the fixture
+    # null outside P2P by design: measured on P2P transactions only, where none is missing
+    assert checks.loc["feature_null_rate:target_receiving_3h", "value"] == 0.0
     assert checks.loc["non_positive_amount", "passed"]
 
 
